@@ -23,7 +23,7 @@ import {
 } from '../model/project';
 import { isPeriodicKind, type GeneratorKind, type SignalWindow, type Timing } from '../model/signal-defs';
 import { createsCycle, directDeps } from '../model/deps';
-import type { AxisStyle, StyleOverrides } from '../plot/layout';
+import type { AxisStyle, FigureTitle, StyleOverrides } from '../plot/layout';
 import { ExprError, parseExpr } from '../expr/parse';
 
 export const FORMAT_ID = 'wavelab-project';
@@ -384,6 +384,7 @@ function readFigure(v: unknown, path: string, ids: Set<string>): Figure {
     ...(f.style !== undefined ? { style: readStyleOverrides(f.style, `${path}.style`) } : {}),
     ...(f.axes !== undefined ? { axes: readAxes(f.axes, `${path}.axes`) } : {}),
     ...(f.annotations !== undefined ? { annotations: readAnnotations(f.annotations, `${path}.annotations`, ids) } : {}),
+    ...(f.title !== undefined ? { title: readTitle(f.title, `${path}.title`) } : {}),
   };
 }
 
@@ -554,6 +555,29 @@ function readAxisStyle(v: unknown, path: string): AxisStyle {
   }
   if (a.decimals !== undefined && a.decimals !== null) out.decimals = Math.min(12, Math.max(0, Math.round(num(a.decimals, `${path}.decimals`))));
   if (a.log !== undefined) out.log = bool(a.log, `${path}.log`);
+  if (a.panelTitle !== undefined) out.panelTitle = str(a.panelTitle, `${path}.panelTitle`);
+  if (a.yTitleHorizontal !== undefined) out.yTitleHorizontal = bool(a.yTitleHorizontal, `${path}.yTitleHorizontal`);
+  return out;
+}
+
+function readTitle(v: unknown, path: string): FigureTitle {
+  const t = obj(v, path);
+  const out: FigureTitle = { text: t.text === undefined ? '' : str(t.text, `${path}.text`) };
+  if (t.font !== undefined) {
+    if (t.font !== 'sans' && t.font !== 'serif' && t.font !== 'mono') throw new ProjectFileError(`${path}.font must be "sans", "serif" or "mono".`);
+    out.font = t.font;
+  }
+  if (t.size !== undefined) {
+    const z = num(t.size, `${path}.size`);
+    if (!(z >= 4 && z <= 200)) throw new ProjectFileError(`${path}.size must be between 4 and 200.`);
+    out.size = z;
+  }
+  if (t.bold !== undefined) out.bold = bool(t.bold, `${path}.bold`);
+  if (t.italic !== undefined) out.italic = bool(t.italic, `${path}.italic`);
+  if (t.align !== undefined) {
+    if (t.align !== 'left' && t.align !== 'center') throw new ProjectFileError(`${path}.align must be "left" or "center".`);
+    out.align = t.align;
+  }
   return out;
 }
 

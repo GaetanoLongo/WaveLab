@@ -186,6 +186,14 @@ describe('style and axis settings in project files', () => {
     const back = parseProjectFile(serializeProject(p)).project.figures[0]!;
     expect(back.style).toEqual(p.figures[0]!.style);
     expect(back.axes).toEqual(p.figures[0]!.axes);
+    p.figures[0]!.title = { text: 'V_{out}', font: 'serif', size: 22, bold: true, italic: false, align: 'left' };
+    p.figures[0]!.axes!.y!['stack-a'] = { panelTitle: 'Buck', yTitleHorizontal: true };
+    const again = parseProjectFile(serializeProject(p)).project.figures[0]!;
+    expect(again.title).toEqual(p.figures[0]!.title);
+    expect(again.axes!.y!['stack-a']).toEqual({ panelTitle: 'Buck', yTitleHorizontal: true });
+    const bad = JSON.parse(serializeProject(p));
+    bad.project.figures[0].title.font = 'comic';
+    expect(() => parseProjectFile(JSON.stringify(bad))).toThrow(/title.font/);
     const f = JSON.parse(serializeProject(p));
     f.project.figures[0].style.legend = 'middle';
     expect(() => parseProjectFile(JSON.stringify(f))).toThrow(/legend is not a valid position/);

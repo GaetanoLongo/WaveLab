@@ -1,7 +1,7 @@
 /** Axis settings: visible time range (zoom to interval), titles, ticks, decimals, vertical ranges, log scale. */
 
 import { useEffect, useRef } from 'react';
-import { autoLogRange, panelsForGroups, type AxisStyle } from '../../core/plot/layout';
+import { autoLogRange, panelsForGroups, resolveTheme, type AxisStyle, type FigureTitle } from '../../core/plot/layout';
 import { compiled } from '../../state/compiled';
 import { niceTicks } from '../../core/plot/ticks';
 import { autoYRange } from '../../core/plot/viewport';
@@ -44,6 +44,7 @@ function Dialog({ focus }: { focus: string }) {
   return (
     <Modal title="Axes" onClose={close} className="axes-dialog" footer={<button className="primary" onClick={close}>Done</button>}>
       <div ref={ref} className="axes-body">
+        <TitleSection title={fig.title} />
         <section data-axis="x" className={focus === 'x' ? 'focused' : ''}>
           <h3>Time axis</h3>
           <div className="field-pair">
@@ -84,12 +85,68 @@ function Dialog({ focus }: { focus: string }) {
                 Logarithmic scale
               </label>
               {style?.log && !canLog && <p className="warn">The data is not strictly positive here, so the axis stays linear.</p>}
+              <TextField
+                label="Plot title"
+                value={style?.panelTitle ?? ''}
+                allowEmpty
+                title="Title centred above this plot. Empty = none. Supports V_{out}, \\omega"
+                onCommit={(v) => actions.setAxisStyle(p.id, { panelTitle: v })}
+              />
+              <label className="check" title="Write the axis title above the plot's top-left corner instead of rotated by 90°">
+                <input type="checkbox" checked={!!style?.yTitleHorizontal} onChange={(e) => actions.setAxisStyle(p.id, { yTitleHorizontal: e.target.checked })} />
+                Horizontal axis title
+              </label>
               <AxisFields axis={p.id} style={style} autoTitle="Signal name and unit" logScale={!!style?.log && canLog} span={ySpan} />
             </section>
           );
         })}
       </div>
     </Modal>
+  );
+}
+
+function TitleSection({ title }: { title?: FigureTitle }) {
+  const set = (patch: Partial<FigureTitle>, key?: string) => actions.setFigureTitle(patch, key);
+  const theme = resolveTheme(useActiveFigure().stylePreset, useActiveFigure().style);
+  return (
+    <section data-axis="title">
+      <h3>Figure title</h3>
+      <TextField label="Text" value={title?.text ?? ''} allowEmpty title="Title above all plots. Empty = none. Supports V_{out}, \\omega" onCommit={(v) => set({ text: v })} />
+      <div className="field">
+        <label>Font</label>
+        <select value={title?.font ?? 'sans'} onChange={(e) => set({ font: e.target.value as FigureTitle['font'] })}>
+          <option value="sans">Sans-serif</option>
+          <option value="serif">Serif</option>
+          <option value="mono">Monospace</option>
+        </select>
+      </div>
+      <NumberField
+        label="Size"
+        unit="px"
+        plain
+        min={6}
+        max={120}
+        value={title?.size ?? Math.round(theme.fontSize * 1.4 * 10) / 10}
+        onCommit={(v) => set({ size: v })}
+      />
+      <div className="field-pair">
+        <label className="check">
+          <input type="checkbox" checked={!!title?.bold} onChange={(e) => set({ bold: e.target.checked })} />
+          Bold
+        </label>
+        <label className="check">
+          <input type="checkbox" checked={!!title?.italic} onChange={(e) => set({ italic: e.target.checked })} />
+          Italic
+        </label>
+      </div>
+      <div className="field">
+        <label>Alignment</label>
+        <select value={title?.align ?? 'center'} onChange={(e) => set({ align: e.target.value as 'left' | 'center' })}>
+          <option value="center">Centred</option>
+          <option value="left">Left</option>
+        </select>
+      </div>
+    </section>
   );
 }
 

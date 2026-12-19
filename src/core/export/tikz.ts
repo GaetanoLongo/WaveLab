@@ -104,6 +104,8 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     if (pl.log) opts.push('ymode=log');
     const legend = input.showLegend && th.legend !== 'none' && traces.filter((t) => t.showInLegend !== false).length > 1;
     if (legend) opts.push(`legend pos=${th.legend === 'top-left' ? 'north west' : th.legend === 'bottom-left' ? 'south west' : th.legend === 'bottom-right' ? 'south east' : th.legend === 'outside-right' ? 'outer north east' : 'north east'}`);
+    const pt = ys?.panelTitle?.trim();
+    if (pt) opts.push(`title={${texLabel(pt)}}`);
     body.push(`\\nextgroupplot[${opts.join(', ')}]`);
     for (const tr of traces) {
       const s = sampleSignal(tr.signal, t0, t1, Math.max(50, o.samples));
@@ -144,6 +146,15 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     }
   });
   body.push('\\end{groupplot}');
+  const ft = input.title?.text.trim();
+  if (ft) {
+    const t = input.title!;
+    const size = t.size ?? th.fontSize * 1.4;
+    const cmd = size < 11 ? '\\small' : size < 15 ? '\\large' : size < 20 ? '\\Large' : '\\LARGE';
+    const fam = t.font === 'serif' ? '\\rmfamily' : t.font === 'mono' ? '\\ttfamily' : '\\sffamily';
+    const style = `${cmd}${fam}${t.bold ? '\\bfseries' : ''}${t.italic ? '\\itshape' : ''}`;
+    body.push(`\\node[above=4pt, anchor=south${t.align === 'left' ? ' west' : ''}, font=${style}] at (group c1r1.north${t.align === 'left' ? ' west' : ''}) {${texLabel(ft)}};`);
+  }
 
   const defs = [...colours].map(([hex, name]) => `\\definecolor{${name}}{HTML}{${hex}}`);
   const pic = ['\\begin{tikzpicture}', ...defs, ...body, '\\end{tikzpicture}'];

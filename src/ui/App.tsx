@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
-import { panelsForGroups, resolveTheme, type TraceInput } from '../core/plot/layout';
+import { figureTitleBand, panelBand, panelsForGroups, resolveTheme, type TraceInput } from '../core/plot/layout';
 import { isPeriodicKind } from '../core/model/signal-defs';
 import { ExportDialog } from './export/ExportDialog';
 import { AxesDialog } from './panels/AxesDialog';
@@ -346,7 +346,10 @@ function FigurePlot({ figId, active, onCursor, phoneLayout }: { figId: string; a
   // Stacked panels keep a readable minimum height; beyond that the plot area scrolls
   // (on touch screens a vertical swipe scrolls, a horizontal one still pans time).
   const nPanels = fig.mode === 'stacked' ? panelsForGroups('stacked', groups, {}).length : 1;
-  const minHeight = nPanels > 1 ? nPanels * 40 + 70 : undefined;
+  const titleSpace =
+    figureTitleBand(fig.title, theme) +
+    panelsForGroups(fig.mode, groups, {}).reduce((a, p) => a + panelBand(fig.axes?.y?.[p.id], theme.fontSize), 0);
+  const minHeight = nPanels > 1 ? nPanels * 40 + 70 + titleSpace : undefined;
 
   return (
     <div className="figure-plot" style={minHeight ? { minHeight } : undefined} onPointerDownCapture={() => !active && actions.switchFigure(figId)}>
@@ -360,6 +363,7 @@ function FigurePlot({ figId, active, onCursor, phoneLayout }: { figId: string; a
         onFit={active ? actions.fitAll : noop}
         theme={theme}
         axes={fig.axes}
+        title={fig.title}
         showLegend={fig.showLegend}
         groups={groups}
         onCursor={active ? onCursor : undefined}

@@ -41,7 +41,7 @@ import { buildPwm, type PwmConfig } from './pwm';
 import { buildCsvImport, type CsvImportConfig } from './csvImport';
 import type { CsvTable } from '../core/io/csv';
 import { onBudgetExceeded } from '../core/signals/budget';
-import type { AxisStyle, StyleOverrides } from '../core/plot/layout';
+import type { AxisStyle, FigureTitle, StyleOverrides } from '../core/plot/layout';
 import { phaseForDifference } from '../core/signals/phase';
 import { snapPoints, zeroCrossings } from '../core/snap/points';
 import { compiled } from './compiled';
@@ -453,6 +453,16 @@ export const actions = {
     if (y0 == null || y1 == null) return null;
     const t = c.t[0] ?? (st.view.xRange[0] + st.view.xRange[1]) / 2;
     return actions.addAnnotation({ kind, on, t0: t, t1: t, y0, y1, text: '', color: '#1c2330' });
+  },
+
+  /** Set or patch the title of the active figure (an empty text draws nothing but keeps the font choices). */
+  setFigureTitle(patch: Partial<FigureTitle>, key?: string) {
+    commit((d) => {
+      const fig = activeFigure(d);
+      const t: FigureTitle = { ...(fig.title ?? { text: '' }), ...patch };
+      for (const k of Object.keys(t) as Array<keyof FigureTitle>) if (t[k] === undefined) delete t[k];
+      fig.title = t;
+    }, key);
   },
 
   /** Merge axis options for the time axis ('x') or a panel id. */
