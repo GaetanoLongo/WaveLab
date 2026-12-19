@@ -478,3 +478,32 @@ describe('grid of figures', () => {
     expect(p.type === 'path' && [p.clipId, p.polylines[0]]).toEqual(['c1-clip-0', [110, 55, 120, 65]]);
   });
 });
+
+describe('new figure from an existing one', () => {
+  it('shares the same signals, or makes independent copies with remapped expressions', () => {
+    actions.newProject();
+    const a = actions.addSignal('sine');
+    actions.addSignal('square');
+    actions.select(a);
+    actions.addDerived((x, y) => `${x} - ${y}`, 2, 'Difference');
+    const f1 = st().activeFigureId;
+    const src = st().project.figures.find((f) => f.id === f1)!;
+    const ids = src.panels.flatMap((g) => g.traces.map((t) => t.signalId));
+    expect(ids).toHaveLength(3);
+
+    const shared = actions.addFigure({ figureId: f1, signals: 'share' });
+    const fs = st().project.figures.find((f) => f.id === shared)!;
+    expect(fs.panels.flatMap((g) => g.traces.map((t) => t.signalId))).toEqual(ids);
+    expect(st().project.signals).toHaveLength(3);
+    expect(fs.panels[0]!.id).not.toBe(src.panels[0]!.id);
+
+    const copied = actions.addFigure({ figureId: f1, signals: 'copy' });
+    const fc = st().project.figures.find((f) => f.id === copied)!;
+    const cids = fc.panels.flatMap((g) => g.traces.map((t) => t.signalId));
+    expect(cids).toHaveLength(3);
+    expect(cids.some((i) => ids.includes(i))).toBe(false);
+    expect(st().project.signals).toHaveLength(6);
+    const diff = findSignal(st().project, cids[2]!)!;
+    expect(diff.kind === 'derived' && exprToDisplay(st().project, diff.expr)).toBe('[Sine copy] - [Square copy]');
+  });
+});
