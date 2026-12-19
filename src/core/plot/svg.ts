@@ -96,6 +96,8 @@ function item(it: SceneItem, idPrefix: string): string {
         `text-anchor="${it.anchor}"`,
       ];
       if (it.weight === 'bold') a.push('font-weight="bold"');
+      if (it.italic) a.push('font-style="italic"');
+      if (it.family) a.push(`font-family="${esc(it.family)}"`);
       if (it.rotate) a.push(`transform="rotate(${it.rotate} ${r2(it.x)} ${r2(it.y)})"`);
       return `<text ${a.join(' ')}>${mathTspans(it.text, it.size)}</text>`;
     }

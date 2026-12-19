@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { actions, useEditor } from '../../state/store';
 import { Icon } from '../icons';
+import { showContextMenu } from '../ContextMenu';
 
 export function FigureTabs() {
   const figures = useEditor((s) => s.project.figures);
@@ -56,6 +57,22 @@ export function FigureTabs() {
       })}
       <button className="fig-add" title="New figure" aria-label="New figure" onClick={() => actions.addFigure()}>
         +
+      </button>
+      <button
+        className="fig-add fig-add-more"
+        title="New figure from the current one: same signals, or independent copies"
+        aria-label="New figure from this one"
+        aria-haspopup="menu"
+        onClick={(e) => {
+          const r = e.currentTarget.getBoundingClientRect();
+          const from = (signals: 'share' | 'copy') => () => actions.addFigure({ figureId: active, signals });
+          showContextMenu(r.left, r.bottom + 4, [
+            { label: 'New figure with the same signals', title: 'Shared: editing a signal changes it in both figures', onClick: from('share') },
+            { label: 'New figure with copies of the signals', title: 'Independent: the copies can be edited without touching the original', onClick: from('copy') },
+          ]);
+        }}
+      >
+        ▾
       </button>
       {figures.length > 1 && (
         <div className="grid-controls">

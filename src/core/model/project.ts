@@ -7,7 +7,7 @@
  */
 
 import type { GeneratorDef } from './signal-defs';
-import type { AxisStyle, StyleOverrides } from '../plot/layout';
+import type { AxisStyle, FigureTitle, StyleOverrides } from '../plot/layout';
 
 export const SCHEMA_VERSION = 1;
 export const FILE_EXTENSION = '.wlab';
@@ -119,6 +119,8 @@ export interface Figure {
   axes?: { x?: AxisStyle; y?: Record<string, AxisStyle> };
   /** Labels, arrows and dimension markers drawn on the plot and in exports. */
   annotations?: Annotation[];
+  /** Title above all panels (font, size and alignment are free). */
+  title?: FigureTitle;
 }
 
 /** Measurement cursors: two time cursors (all panels) and two level cursors (target's panel). */
