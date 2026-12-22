@@ -1,6 +1,6 @@
 # Design note: digital timing diagrams in WaveLab
 
-Status: **proposal, nothing implemented**. Written to prepare an implementation session.
+Status: **proposal, nothing implemented; decisions of §10 settled with the product owner**. Written to prepare an implementation session.
 Scope decided with the product owner: timing diagrams (documentation style: datasheets, specs) that can
 share a time axis with WaveLab's analog signals. **Register / bitfield diagrams are out of scope.**
 
@@ -48,28 +48,37 @@ Reference material in this folder:
 
 ## 4. Two features, built in order
 
-**A. Lane display (presentation only).** Any signal can be drawn as a logic or bus lane in stacked mode. No new signal kind. This alone already gives most of the mixed analog/digital figures.
+**A. Lane display (presentation only, chosen per figure).** In a given figure, any signal can be drawn as a logic or bus lane in stacked mode; the same signal can stay analog in another figure. No new signal kind. This alone already gives most of the mixed analog/digital figures.
 
 **B. Timing signal (new signal kind `timing`).** Authored symbolic content that numbers cannot express: Z, X regions, bus cells with free text, uncertainty windows. Needed for documentation figures and for WaveJSON import.
 
 ### 4.1 Lane display: model
 
-Proposal (decision open, see §10): add to `SignalStyle` (`src/core/model/project.ts`):
+**Decided: stored per figure.** Add to `Figure` (`src/core/model/project.ts`), keyed by **signal id** (not panel id: a shared group panel holds several signals, and stacked panel ids are derived from signal ids anyway):
 
 ```ts
-/** How the signal is drawn in stacked mode. Absent = 'analog'. */
-display?: 'analog' | 'logic' | 'bus';
-/** Bus lanes: text of each constant run. */
-busFormat?: 'hex' | 'dec' | 'bin' | 'si';
-/** Logic lanes from analog signals: values ≥ threshold are 1. Absent: midpoint of the signal's range. */
-laneThreshold?: number;
+export interface LaneStyle {
+  /** How the signal is drawn in this figure's stacked mode. */
+  display: 'analog' | 'logic' | 'bus';
+  /** Bus lanes: text of each constant run. */
+  busFormat?: 'hex' | 'dec' | 'bin' | 'si';
+  /** Logic lanes from analog signals: values ≥ threshold are 1. Absent: midpoint of the signal's range. */
+  threshold?: number;
+  /** Clock-style arrowheads on edges (WaveDrom P / N). */
+  arrows?: 'rise' | 'fall';
+}
+// on Figure:
+/** Lane presentation by signal id. Absent entry: 'analog', except timing signals (default lane, see below). */
+lanes?: Record<string, LaneStyle>;
 ```
+
+Housekeeping: entries whose signal is deleted or removed from the figure are dropped (store actions in `src/state/store.ts`, and on file read in `src/core/io/project-file.ts`, which should also ignore/repair unknown ids rather than refuse the file, in line with how it repairs names). Copying a figure copies its `lanes`.
 
 Rules:
 - `logic`: the value is compared with the threshold: 1 if above, 0 if below. NaN (undefined) is drawn as X (hatched).
 - `bus`: each constant run between features (`kind === 'jump'`) is one cell. NaN runs are drawn as X cells. Only signals with `piecewiseConstant` qualify (the UI offers `bus` only for those).
-- Clocks get optional edge arrows (WaveDrom `P`/`N`): `laneArrows?: 'rise' | 'fall'`.
-- In **overlay** mode a lane-display signal is drawn as its ordinary trace (recommended; see §10).
+- Clocks get optional edge arrows (WaveDrom `P`/`N`): `arrows` above.
+- In **overlay** mode a lane-display signal is drawn as its ordinary trace (decided).
 
 ### 4.2 Timing signal: model
 
@@ -115,7 +124,7 @@ export type TimingSignalDef = SignalMeta & { kind: 'timing'; timing: { delay: nu
 - Uncertainty windows and transition width are ignored by the projection (nominal `t`).
 - Expressions can use a timing signal like any other (`#{id}`), so `and(#{cs}, #{clk})` works on the projection.
 
-Defaults for a new lane: `display: 'logic'` (or `bus` if it has bus segments), stacked mode.
+Default display of a timing signal in a figure with no `lanes` entry for it: `logic`, or `bus` if it has bus segments. An explicit entry (including `analog`) overrides it. Creating or importing timing signals into an overlay figure should offer to switch it to stacked mode.
 
 ## 5. Rendering
 
@@ -150,7 +159,7 @@ Update: `svg.ts` (serializer), `composeScenes` (offsets for `poly`), `core/expor
 - **Properties panel** for a timing signal: a one-line **wave shorthand** field using WaveJSON's syntax (`01.x=..z`) plus a **data** field (cell texts), against a cycle period. It is the fastest way to type a lane, and it is the same syntax people know. Below that, a segment table (start, state, label, value, early, late) for exact times.
 - **On the plot:** drag a transition to move it, snapping to other signals' edges (the snapping system already uses features). Double-click a bus cell to edit its text. Right-click a segment to set its state.
 - **Toolbox:** "Timing lane" (empty lane) and "Import WaveJSON…" (paste dialog).
-- Signal context menu: "Show as logic lane / bus lane / analog".
+- Signal context menu (applies to the current figure only): "Show as logic lane / bus lane / analog".
 
 ## 7. Annotations anchored to edges
 
@@ -174,7 +183,7 @@ a0?: EdgeRef; a1?: EdgeRef;     // when present, t0 / t1 are resolved from the e
 ### 8.1 `.wlab` project file (`src/core/io/project-file.ts`, verified)
 
 - `readSignal` accepts `kind: 'timing'` with full validation, like the other kinds: sorted `t`, finite numbers within `MAX_TIME`/`MAX_ABS`, known states, label length.
-- New fields are additive. Recommendation: **keep `SCHEMA_VERSION = 1`**. An older build that meets a timing signal already fails with `kind "timing" is not supported by this version` (verified message), which is acceptable because the app is web-deployed. Decision open (§10).
+- New fields are additive. **Decided: keep `SCHEMA_VERSION = 1`.** An older build that meets a timing signal fails with `kind "timing" is not supported by this version` (verified message), which is acceptable because the app is web-deployed. `readFigure` rebuilds each figure field by field (verified), so older builds silently drop `lanes` (harmless), **and the new code must read and validate `lanes` explicitly there, or it is lost on reopen**. Same for any new `Annotation` fields in `readAnnotation`-style code and for the timing signal in `readSignal`. Add a save → open round-trip test for each.
 - Share links (`src/core/io/share.ts`) carry the project, so they need no change. Check the size of large VCD imports against any link-length limit (not checked).
 
 ### 8.2 WaveJSON import/export
@@ -190,7 +199,7 @@ Wave characters (high confidence; the ones in the fixtures are verified by rende
 | `.` | extend previous state | no new segment |
 | `\|` | gap (extends like `.`, draws a gap mark) | extend + `gap` annotation |
 | `p` `n` | clock, positive / negative, one period per char | expand into `1`/`0` half-period segments |
-| `P` `N` | same with edge arrows | expand + `laneArrows` |
+| `P` `N` | same with edge arrows | expand + lane `arrows` |
 | `h` `l` | high / low (clock-style sharp edges) | `1` / `0` |
 | `H` `L` | high / low with an arrow on the edge | `1` / `0` + arrow |
 | `u` `d` | pull-up / pull-down (weak) | `1` / `0` for now (weak states later) (medium) |
@@ -203,7 +212,7 @@ Top level:
 - `head` / `foot`: `{ text, tick, tock, every }` (cycle numbers above or below).
 - `config`: `{ hscale, skin }`. These are visual only and ignored on import.
 
-Import dialog: paste text, choose the **cycle period** in seconds (default 1 µs; decision open) and the target figure. It creates one timing signal per lane, a group per WaveJSON group, anchored annotations from `edge` (plain arrows until §7 exists), and the cycle grid from `head`/`foot`.
+Import dialog: paste text, set the **cycle period** (decided: default **1 µs**, editable by the user in the dialog; remember the last value used, e.g. in `src/state/settings.ts`) and the target figure. It creates one timing signal per lane, a group per WaveJSON group, anchored annotations from `edge` (plain arrows until §7 exists), and the cycle grid from `head`/`foot`.
 
 Export: lossless only for timing signals whose segments lie on a cycle grid. Otherwise the times are rounded to the grid of the chosen period, with a visible warning. Analog lanes are skipped and listed in the warning.
 
@@ -236,14 +245,16 @@ All paths verified to exist.
 
 Existing digital features to reuse: `bits` generator (NRZ/RZ/Manchester), PRBS, protocol frames with decoded fields as annotations (`src/state/protocols.ts`), logic operators and comparators in expressions, edge measurements.
 
-## 10. Decisions for the product owner (recommendations in bold)
+## 10. Decisions (settled with the product owner)
 
-1. Lane display stored per signal (**`SignalStyle.display`**) or per figure panel (a signal could be a lane in one figure and analog in another)? Per signal is simpler; per figure is more flexible.
-2. Lanes in overlay mode: **drawn as ordinary traces** / refused / overlay mode gets lanes too.
-3. Look: **WaveLab theme colours with WaveDrom conventions** (hatching, hexagon cells, palette) / exact WaveDrom look as a style preset.
-4. Default cycle period for WaveJSON import: **1 µs** / 10 ns / ask each time.
-5. Schema version: **stay at 1 (additive)** / bump to 2.
-6. Edge anchors: **index from signal start** / nearest edge to stored time.
+| # | Question | Decision |
+|---|---|---|
+| 1 | Where lane display is stored | **Per figure**: `Figure.lanes`, keyed by signal id (§4.1). |
+| 2 | Lanes in overlay mode | **Drawn as ordinary traces.** |
+| 3 | Look | **WaveLab theme colours with WaveDrom conventions** (hatching, hexagon cells, WaveDrom-like bus palette). |
+| 4 | WaveJSON import cycle period | **1 µs default, editable** in the import dialog. |
+| 5 | Schema version | **Stay at 1** (additive fields). |
+| 6 | Edge anchors | **As proposed in §7** (index from signal start); document it in CONVENTIONS.md. |
 
 ## 11. Phases and acceptance criteria
 
