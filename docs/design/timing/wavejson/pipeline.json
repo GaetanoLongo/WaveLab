@@ -1,0 +1,29 @@
+{
+  "signal": [
+    {
+      "name": "clk",
+      "wave": "p........."
+    },
+    {
+      "name": "valid",
+      "wave": "0.1.....0."
+    },
+    {
+      "name": "ready",
+      "wave": "0..1.01..."
+    },
+    {
+      "name": "data",
+      "wave": "x.3.45.6x.",
+      "data": [
+        "D0",
+        "D1",
+        "D2",
+        "D3"
+      ]
+    }
+  ],
+  "config": {
+    "hscale": 1
+  }
+}
