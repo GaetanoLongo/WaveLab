@@ -245,7 +245,8 @@ export function pageSizePt(o: ExportOptions): [number, number] {
   return o.orientation === 'landscape' ? [Math.max(a, b), Math.min(a, b)] : [Math.min(a, b), Math.max(a, b)];
 }
 
-export async function renderPdf(o: ExportOptions): Promise<Blob> {
+/** PDF of the current figure or grid, or of a given scene of size o.width × o.height. */
+export async function renderPdf(o: ExportOptions, scene?: Scene): Promise<Blob> {
   const [{ jsPDF }, , reg, bold] = await Promise.all([
     import('jspdf'),
     import('svg2pdf.js'),
@@ -275,7 +276,7 @@ export async function renderPdf(o: ExportOptions): Promise<Blob> {
   const x = (pw - w) / 2;
   const y = (ph - h) / 2;
 
-  const svgText = sceneToSvg(buildExportScene(o.width, o.height, o.transparent, o.includeCursors, o.content), { idPrefix: 'wlpdf-' });
+  const svgText = sceneToSvg(scene ?? buildExportScene(o.width, o.height, o.transparent, o.includeCursors, o.content), { idPrefix: 'wlpdf-' });
   const host = document.createElement('div');
   host.style.cssText = 'position:fixed;left:-10000px;top:0;visibility:hidden';
   host.innerHTML = svgText;

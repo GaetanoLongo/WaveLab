@@ -42,6 +42,22 @@ export interface ScenePath {
   dataId?: string;
 }
 
+/** Closed polygon (bus cells, unknown regions, arrowheads of timing lanes). */
+export interface ScenePoly {
+  type: 'poly';
+  /** Flat [x0, y0, x1, y1, ...] corners; the outline closes itself. */
+  points: number[];
+  fill?: string;
+  stroke?: string;
+  /** Outline width (default 1). */
+  width?: number;
+  /** Opacity of fill and outline together. */
+  opacity?: number;
+  clipId?: string;
+  /** Logical grouping id (signal id), emitted as a data attribute. */
+  dataId?: string;
+}
+
 export interface SceneText {
   type: 'text';
   x: number;
@@ -58,7 +74,7 @@ export interface SceneText {
   italic?: boolean;
 }
 
-export type SceneItem = SceneRect | SceneLine | ScenePath | SceneText;
+export type SceneItem = SceneRect | SceneLine | ScenePath | ScenePoly | SceneText;
 
 export interface SceneClip {
   id: string;
@@ -100,6 +116,13 @@ export function composeScenes(
           break;
         case 'text':
           items.push({ ...it, x: it.x + x, y: it.y + y });
+          break;
+        case 'poly':
+          items.push({
+            ...it,
+            clipId: it.clipId ? pre + it.clipId : undefined,
+            points: it.points.map((v, k) => v + (k % 2 === 0 ? x : y)),
+          });
           break;
         case 'path':
           items.push({

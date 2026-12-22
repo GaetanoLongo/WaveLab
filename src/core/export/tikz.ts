@@ -9,6 +9,7 @@
 import { dimensionLabel, resolveAnnotations } from '../plot/annotations';
 import { computeLayout, timeTicks, type FigureInput } from '../plot/layout';
 import { SYMBOLS, parseMath } from '../plot/mathtext';
+import type { SceneItem } from '../plot/scene';
 import { sampleSignal } from '../plot/sampler';
 import { niceTicks } from '../plot/ticks';
 import { prefixFactorFor } from '../units/si';
@@ -56,6 +57,60 @@ export function texLabel(src: string): string {
 const num = (v: number) => (Number.isFinite(v) ? String(Number(v.toPrecision(7))) : 'nan');
 const PX_TO_CM = 2.54 / 96;
 
+/** Pixels (96 dpi) → TeX points. */
+const PX_TO_PT = 0.75;
+const tikzDash = (d: string | undefined) => (d === 'dashed' ? 'dashed' : d === 'dotted' ? 'dotted' : d === 'dashdot' ? 'dashdotted' : 'solid');
+
+/**
+ * Drawing commands for scene items (timing lanes share their geometry with the screen this way).
+ * `at` writes a pixel position as a TikZ coordinate, `colour` returns the name of a defined colour.
+ * Clipping is left to the axis the commands are placed in.
+ */
+export function itemsToTikz(items: readonly SceneItem[], at: (x: number, y: number) => string, colour: (hex: string) => string): string[] {
+  const out: string[] = [];
+  const pt = (px: number) => `${(px * PX_TO_PT).toFixed(2)}pt`;
+  const paint = (c: string | undefined): c is string => !!c && c !== 'none';
+  const chain = (p: readonly number[]) => {
+    const xy: string[] = [];
+    for (let i = 0; i + 1 < p.length; i += 2) xy.push(at(p[i]!, p[i + 1]!));
+    return xy.join(' -- ');
+  };
+  for (const it of items) {
+    const opacity = it.type !== 'text' && it.opacity !== undefined ? [`opacity=${it.opacity}`] : [];
+    switch (it.type) {
+      case 'poly': {
+        const o = [...(paint(it.fill) ? [`fill=${colour(it.fill)}`] : []), ...(paint(it.stroke) ? [`draw=${colour(it.stroke)}`, `line width=${pt(it.width ?? 1)}`, 'line join=round'] : [])];
+        if (o.length && it.points.length >= 6) out.push(`\\path[${[...o, ...opacity].join(', ')}] ${chain(it.points)} -- cycle;`);
+        break;
+      }
+      case 'path':
+        for (const pl of it.polylines) {
+          if (pl.length >= 4) out.push(`\\draw[${[colour(it.stroke), `line width=${pt(it.width)}`, 'line join=round', tikzDash(it.dash), ...opacity].join(', ')}] ${chain(pl)};`);
+        }
+        break;
+      case 'line':
+        out.push(`\\draw[${[colour(it.stroke), `line width=${pt(it.width)}`, tikzDash(it.dash), ...opacity].join(', ')}] ${chain([it.x1, it.y1, it.x2, it.y2])};`);
+        break;
+      case 'rect': {
+        const o = [...(paint(it.fill) ? [`fill=${colour(it.fill)}`] : []), ...(paint(it.stroke) ? [`draw=${colour(it.stroke)}`, `line width=${pt(it.strokeWidth ?? 1)}`] : [])];
+        if (o.length) out.push(`\\path[${[...o, ...opacity].join(', ')}] ${at(it.x, it.y)} rectangle ${at(it.x + it.w, it.y + it.h)};`);
+        break;
+      }
+      case 'text': {
+        // TikZ anchors name the point of the text box that sits on the coordinate.
+        const v = it.baseline === 'top' ? 'north' : it.baseline === 'bottom' ? 'south' : '';
+        const h = it.anchor === 'start' ? 'west' : it.anchor === 'end' ? 'east' : '';
+        const size = it.size * PX_TO_PT;
+        const o = [`anchor=${[v, h].filter(Boolean).join(' ') || 'center'}`, 'inner sep=0pt', `text=${colour(it.fill)}`, `font=\\fontsize{${size.toFixed(1)}}{${(size * 1.2).toFixed(1)}}\\selectfont`];
+        if (it.rotate) o.push(`rotate=${-it.rotate}`);
+        out.push(`\\node[${o.join(', ')}] at ${at(it.x, it.y)} {${texLabel(it.text)}};`);
+        break;
+      }
+    }
+  }
+  return out;
+}
+
 export function figureToTikz(input: FigureInput, o: TikzOptions): string {
   const layout = computeLayout(input);
   const th = input.theme;
@@ -72,7 +127,6 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     if (!colours.has(h)) colours.set(h, `wl${colours.size}`);
     return colours.get(h)!;
   };
-  const dashOf = (d: string) => (d === 'dashed' ? 'dashed' : d === 'dotted' ? 'dotted' : d === 'dashdot' ? 'dashdotted' : 'solid');
 
   const n = Math.max(1, layout.panels.length);
   const widthCm = input.width * PX_TO_CM;
@@ -109,7 +163,7 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     body.push(`\\nextgroupplot[${opts.join(', ')}]`);
     for (const tr of traces) {
       const s = sampleSignal(tr.signal, t0, t1, Math.max(50, o.samples));
-      const style = `${colour(tr.color)}, line width=${(tr.lineWidth * th.lineScale * 0.75).toFixed(2)}pt, ${dashOf(s.mode === 'envelope' ? 'solid' : tr.dash)}`;
+      const style = `${colour(tr.color)}, line width=${(tr.lineWidth * th.lineScale * 0.75).toFixed(2)}pt, ${tikzDash(s.mode === 'envelope' ? 'solid' : tr.dash)}`;
       s.lines.forEach((line, k) => {
         const pts: string[] = [];
         for (let i = 0; i < line.t.length; i++) {
