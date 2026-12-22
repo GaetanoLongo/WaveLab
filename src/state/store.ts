@@ -6,7 +6,7 @@
  * between snapshots, so this stays cheap for documents of this size.
  */
 
-import { produce, type Draft } from 'immer';
+import { current, produce, type Draft } from 'immer';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
 import { defaultGenerator } from '../core/model/defaults';
@@ -41,7 +41,7 @@ import { buildPwm, type PwmConfig } from './pwm';
 import { buildCsvImport, type CsvImportConfig } from './csvImport';
 import type { CsvTable } from '../core/io/csv';
 import { onBudgetExceeded } from '../core/signals/budget';
-import type { AxisStyle, StyleOverrides } from '../core/plot/layout';
+import type { AxisStyle, FigureTitle, StyleOverrides } from '../core/plot/layout';
 import { phaseForDifference } from '../core/signals/phase';
 import { snapPoints, zeroCrossings } from '../core/snap/points';
 import { compiled } from './compiled';
@@ -195,6 +195,41 @@ export function signalNameError(p: Project, id: string, name: string): string | 
   if (n.includes(']')) return 'Signal names cannot contain “]”.';
   if (p.signals.some((s) => s.id !== id && s.name === n)) return `Another signal is already called “${n}”.`;
   return null;
+}
+
+/**
+ * Replace the signals shown in `panels` by independent copies (new ids and names), together with
+ * the signals they depend on, and rewrite the expressions of the copies to use the copies.
+ */
+function copySignalsInto(d: Draft<Project>, panels: Panel[]): void {
+  const byId = new Map(d.signals.map((x) => [x.id, x as SignalDef]));
+  const map = new Map<string, string>();
+  const order: SignalDef[] = [];
+  const visit = (sid: string) => {
+    if (map.has(sid)) return;
+    const def = byId.get(sid);
+    if (!def) return;
+    map.set(sid, newId());
+    for (const dep of directDeps(def)) visit(dep);
+    order.push(def);
+  };
+  for (const g of panels) for (const t of g.traces) visit(t.signalId);
+  const taken = new Set(d.signals.map((x) => x.name));
+  for (const def of order) {
+    const copy = structuredClone(current(def as SignalDef)) as SignalDef;
+    copy.id = map.get(def.id)!;
+    let name = `${def.name} copy`;
+    for (let k = 2; taken.has(name); k++) name = `${def.name} copy ${k}`;
+    taken.add(name);
+    copy.name = name;
+    copy.locked = false;
+    if (copy.kind === 'derived') {
+      const ast = storedAst(copy.expr);
+      if (ast) copy.expr = print(ast, (rid) => `#{${map.get(rid) ?? rid}}`);
+    }
+    d.signals.push(copy);
+  }
+  for (const g of panels) for (const t of g.traces) t.signalId = map.get(t.signalId) ?? t.signalId;
 }
 
 /** Bit time of a bit-sequence or PRBS signal, or of the first such input behind an expression. */
@@ -418,6 +453,16 @@ export const actions = {
     if (y0 == null || y1 == null) return null;
     const t = c.t[0] ?? (st.view.xRange[0] + st.view.xRange[1]) / 2;
     return actions.addAnnotation({ kind, on, t0: t, t1: t, y0, y1, text: '', color: '#1c2330' });
+  },
+
+  /** Set or patch the title of the active figure (an empty text draws nothing but keeps the font choices). */
+  setFigureTitle(patch: Partial<FigureTitle>, key?: string) {
+    commit((d) => {
+      const fig = activeFigure(d);
+      const t: FigureTitle = { ...(fig.title ?? { text: '' }), ...patch };
+      for (const k of Object.keys(t) as Array<keyof FigureTitle>) if (t[k] === undefined) delete t[k];
+      fig.title = t;
+    }, key);
   },
 
   /** Merge axis options for the time axis ('x') or a panel id. */
@@ -735,18 +780,29 @@ export const actions = {
     set({ activeFigureId: id, views, view: views[id] ?? defaultView(st.project, id), notice: null });
   },
 
-  addFigure(): string {
+  /**
+   * New figure. `from` = id of a figure to start from: its groups and signals are shown in the
+   * new figure. 'share' = the very same signals (an edit shows in both figures); 'copy' = independent
+   * copies of the signals (and of whatever they depend on). Without `from` the figure starts empty.
+   */
+  addFigure(from?: { figureId: string; signals: 'share' | 'copy' }): string {
     const id = newId('f');
     const cur = activeFigure(get().project);
+    const src = from ? get().project.figures.find((f) => f.id === from.figureId) : undefined;
     commit((d) => {
       const names = new Set(d.figures.map((f) => f.name));
       let n = d.figures.length + 1;
       while (names.has(`Figure ${n}`)) n++;
+      let panels: Panel[] = [{ id: newId('g'), traces: [], yAxis: { auto: true, min: -1, max: 1, title: '' } }];
+      if (src) {
+        panels = structuredClone(src.panels).map((g) => ({ ...g, id: newId('g') }));
+        if (from!.signals === 'copy') copySignalsInto(d, panels);
+      }
       d.figures.push({
         id,
         name: `Figure ${n}`,
-        mode: cur.mode,
-        panels: [{ id: newId('g'), traces: [], yAxis: { auto: true, min: -1, max: 1, title: '' } }],
+        mode: src ? src.mode : cur.mode,
+        panels,
         xAxis: { auto: true, min: 0, max: 0.04, title: 'Time' },
         stylePreset: cur.stylePreset,
         showLegend: true,

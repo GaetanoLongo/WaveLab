@@ -130,6 +130,7 @@ function figureInputFor(figId: string, width: number, height: number, transparen
     theme,
     cursors: includeCursors ? cursorSpecFor(figId) : undefined,
     axes: fig.axes,
+    title: fig.title,
     annotations: fig.annotations,
   };
 }

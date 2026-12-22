@@ -53,6 +53,9 @@ export interface SceneText {
   baseline: 'top' | 'middle' | 'bottom';
   rotate?: number;
   weight?: 'normal' | 'bold';
+  /** Font stack for this text only (default: the scene's). */
+  family?: string;
+  italic?: boolean;
 }
 
 export type SceneItem = SceneRect | SceneLine | ScenePath | SceneText;

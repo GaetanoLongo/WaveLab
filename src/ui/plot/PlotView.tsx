@@ -26,6 +26,7 @@ import {
   type AxisStyle,
   type CursorSpec,
   type FigureLayout,
+  type FigureTitle,
   type PlotTheme,
   type TraceInput,
 } from '../../core/plot/layout';
@@ -80,6 +81,8 @@ export interface PlotViewProps {
   cursors?: CursorSpec;
   onCursorMove?(kind: 't' | 'y', index: 0 | 1, value: number): void;
   axes?: FigureInputAxes;
+  /** Title above all panels. */
+  title?: FigureTitle;
   /** Double-click on an axis area: 'x' or a panel id (instead of fit-all). */
   onAxisDoubleClick?(axis: string): void;
   /** Annotations of the figure, the selected one, and the placement tool (if any). */
@@ -170,10 +173,11 @@ export function PlotView(props: PlotViewProps) {
         theme: props.theme,
         cursors: props.cursors,
         axes: props.axes,
+        title: props.title,
         annotations: annList,
         selectedAnnotation: props.selectedAnnotation,
       }),
-    [size, panels, props.xRange, props.theme, props.showLegend, props.cursors, props.axes, annList, props.selectedAnnotation],
+    [size, panels, props.xRange, props.theme, props.showLegend, props.cursors, props.axes, props.title, annList, props.selectedAnnotation],
   );
   const resolvedAnns = useMemo(
     () => resolveAnnotations(props.annotations, layout, (id) => props.traces.find((t) => t.id === id)?.unit),

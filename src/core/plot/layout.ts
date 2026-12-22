@@ -47,6 +47,38 @@ export interface AxisStyle {
   decimals?: number | null;
   /** Logarithmic vertical scale (only applied when the visible range is strictly positive). */
   log?: boolean;
+  /** Vertical axes: title of the plot, centred above the panel (math markup allowed). */
+  panelTitle?: string;
+  /** Vertical axes: write the axis title horizontally above the panel's top-left corner instead of rotated. */
+  yTitleHorizontal?: boolean;
+}
+
+/** Title of a figure, above all panels (math markup allowed). */
+export interface FigureTitle {
+  text: string;
+  font?: 'sans' | 'serif' | 'mono';
+  /** Size in px; default 1.4 × the figure's font size. */
+  size?: number;
+  bold?: boolean;
+  italic?: boolean;
+  align?: 'left' | 'center';
+}
+
+/** Space (px) of one title line for text of size `size`. */
+export const titleLine = (size: number) => Math.round(size * 1.45);
+
+/** Height reserved above the plots for the figure title (0 when there is none). */
+export function figureTitleBand(title: FigureTitle | undefined, theme: { fontSize: number }): number {
+  if (!title?.text.trim()) return 0;
+  return titleLine(figureTitleSize(title, theme)) + 4;
+}
+
+export const figureTitleSize = (title: FigureTitle, theme: { fontSize: number }) => title.size ?? Math.round(theme.fontSize * 1.4 * 10) / 10;
+
+/** Height reserved above a panel for its title and/or a horizontal y-axis title. */
+export function panelBand(style: AxisStyle | undefined, fontSize: number): number {
+  const lines = (style?.panelTitle?.trim() ? 1 : 0) + (style?.yTitleHorizontal ? 1 : 0);
+  return lines * titleLine(fontSize);
 }
 
 export const LIGHT_TECHNICAL: PlotTheme = {
@@ -223,6 +255,8 @@ export interface FigureInput {
   axes?: { x?: AxisStyle; y?: Record<string, AxisStyle> };
   /** Labels, arrows and dimension markers. */
   annotations?: Annotation[];
+  /** Title above all panels. */
+  title?: FigureTitle;
   /** Annotation drawn highlighted (screen only). */
   selectedAnnotation?: string | null;
 }
@@ -367,12 +401,14 @@ export function computeLayout(input: FigureInput): FigureLayout {
   }));
   const outside = th.legend === 'outside-right' && widest > 0 ? widest + 12 : 0;
   const M = marginsFor(th, outside);
+  M.top += figureTitleBand(input.title, th);
   const plotX = M.left;
   const plotW = Math.max(10, width - M.left - M.right);
   const n = Math.max(1, input.panels.length);
   // Gaps shrink when there are many panels, so the panels always fit the figure.
   const gap = Math.min(Math.round(PANEL_GAP * (th.fontSize / 12)), Math.max(1, Math.floor((height - M.top - M.bottom) / (n * 5))));
-  const avail = height - M.top - M.bottom - gap * (n - 1);
+  const bands = input.panels.map((p) => panelBand(input.axes?.y?.[p.id], th.fontSize));
+  const avail = height - M.top - M.bottom - gap * (n - 1) - bands.reduce((a, b) => a + b, 0);
   // No minimum: panels always fit the figure (crowded panels get smaller text instead;
   // on screen the plot is given a minimum height per panel and scrolls).
   const h = Math.max(4, avail / n);
@@ -384,7 +420,8 @@ export function computeLayout(input: FigureInput): FigureLayout {
       if (!p.yRange) yRange = autoLogRange(p.traces.map((t) => t.signal), input.xRange) ?? yRange;
       log = yRange[0] > 0 && yRange[1] > yRange[0];
     }
-    return { id: p.id, x: plotX, y: M.top + i * (h + gap), w: plotW, h, yRange, traceIds: p.traces.map((t) => t.id), log };
+    const y = M.top + i * (h + gap) + bands.slice(0, i + 1).reduce((a, b) => a + b, 0);
+    return { id: p.id, x: plotX, y, w: plotW, h, yRange, traceIds: p.traces.map((t) => t.id), log };
   });
   if (panels.length === 0) {
     panels.push({ id: 'empty', x: plotX, y: M.top, w: plotW, h, yRange: [-1, 1], traceIds: [], log: false });
@@ -597,7 +634,41 @@ function buildFigureInner(input: FigureInput): { scene: Scene; layout: FigureLay
     });
     const yTitleBase = pin?.title ?? (traces.length === 1 ? traces[0]!.name : '');
     const autoTitle = yt.unitLabel ? (yTitleBase ? `${yTitleBase} (${yt.unitLabel})` : yt.unitLabel) : yTitleBase;
-    const yTitle = fitTitle(ys?.title?.trim() ? ys.title : autoTitle, yTitleBase, pl.h, pfs);
+    const yTitleText = ys?.title?.trim() ? ys.title : autoTitle;
+    const horizontal = !!ys?.yTitleHorizontal;
+    const yTitle = horizontal ? null : fitTitle(yTitleText, yTitleBase, pl.h, pfs);
+    // Titles above the panel: the plot's title (centred), then the horizontal axis title (left).
+    const lineH = titleLine(pfs);
+    const hasPanelTitle = !!ys?.panelTitle?.trim();
+    if (hasPanelTitle) {
+      items.push({
+        type: 'text',
+        x: pl.x + pl.w / 2,
+        y: pl.y - lineH * (horizontal ? 2 : 1) + lineH / 2 - 1,
+        text: ys!.panelTitle!,
+        size: pfs * 1.1,
+        fill: th.text,
+        anchor: 'middle',
+        baseline: 'middle',
+        weight: 'bold',
+      });
+    }
+    if (horizontal && yTitleText) {
+      // Same shortening as the rotated title, but against the panel width.
+      const fit = fitTitle(yTitleText, yTitleBase, pl.w + 8, pfs);
+      if (fit) {
+        items.push({
+          type: 'text',
+          x: pl.x,
+          y: pl.y - lineH / 2 - 1,
+          text: fit.text,
+          size: fit.size,
+          fill: th.text,
+          anchor: 'start',
+          baseline: 'middle',
+        });
+      }
+    }
     if (yTitle) {
       items.push({
         type: 'text',
@@ -679,6 +750,24 @@ function buildFigureInner(input: FigureInput): { scene: Scene; layout: FigureLay
     }
   });
 
+  if (input.title?.text.trim()) {
+    const ti = input.title;
+    const size = figureTitleSize(ti, th);
+    const left = ti.align === 'left';
+    items.push({
+      type: 'text',
+      x: left ? layout.plotX : layout.plotX + layout.plotW / 2,
+      y: 6 + titleLine(size) / 2,
+      text: ti.text,
+      size,
+      fill: th.text,
+      anchor: left ? 'start' : 'middle',
+      baseline: 'middle',
+      ...(ti.font ? { family: FONT_STACKS[ti.font] } : {}),
+      ...(ti.bold ? { weight: 'bold' as const } : {}),
+      ...(ti.italic ? { italic: true } : {}),
+    });
+  }
   if (input.annotations?.length) {
     const unitOf = (id: string) => input.panels.flatMap((p) => p.traces).find((t) => t.id === id)?.unit;
     drawAnnotations(items, resolveAnnotations(input.annotations, layout, unitOf), layout, fs, th.lineScale, input.selectedAnnotation, th.plotBackground);
