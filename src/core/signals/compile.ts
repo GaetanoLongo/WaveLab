@@ -1,8 +1,9 @@
-import type { GeneratorSignalDef } from '../model/project';
+import type { GeneratorSignalDef, TimingSignalDef } from '../model/project';
 import { compileGenerator } from './generator';
+import { compileTiming } from './timing';
 import type { SignalEval } from './types';
 
-/** Turn a generator definition into an evaluable signal (derived ones: see state/compiled). */
-export function compileSignal(def: GeneratorSignalDef): SignalEval {
-  return compileGenerator(def);
+/** Turn a generator or timing definition into an evaluable signal (derived ones: see state/compiled). */
+export function compileSignal(def: GeneratorSignalDef | TimingSignalDef): SignalEval {
+  return def.kind === 'timing' ? compileTiming(def) : compileGenerator(def);
 }

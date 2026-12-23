@@ -6,13 +6,13 @@
 import type { GeneratorSignalDef } from '../../core/model/project';
 import type { GeneratorKind } from '../../core/model/signal-defs';
 import { siLiteral } from '../../core/units/si';
-import { actions } from '../../state/store';
+import { actions, activeFigure, editor } from '../../state/store';
 import { openPwm } from './PwmDialog';
 import { openRectifier } from './RectifierDialog';
 import { openModulation } from './ModulationDialog';
 import { openProtocol } from './ProtocolDialog';
 import { chooseCsvFile } from './CsvImportDialog';
-import { WaveGlyph } from '../icons';
+import { LaneGlyph, WaveGlyph } from '../icons';
 
 interface Entry {
   label: string;
@@ -178,6 +178,12 @@ const OPS: Array<[label: string, glyph: string, name: string, arity: 1 | 2, tpl:
   ['Expression…', 'ƒ', 'Expression', 1, (a) => a, 'Free expression, starting from A'],
 ];
 
+/** Lanes need the stacked mode: offer it when the figure is in overlay mode. */
+function addTimingLane() {
+  const overlay = activeFigure(editor.getState().project).mode === 'overlay';
+  actions.addTimingSignal(overlay && window.confirm('Timing lanes are drawn in stacked mode; in overlay mode the signal is an ordinary trace.\n\nSwitch this figure to Stacked?'));
+}
+
 function EntryButton({ e }: { e: Entry }) {
   return (
     <button className="tool" title={e.title} onClick={() => actions.addSignal(e.kind, e.customize, e.name)}>
@@ -217,6 +223,10 @@ export function Toolbox() {
           {DIGITAL.map((e) => (
             <EntryButton key={e.label} e={e} />
           ))}
+          <button className="tool" title="Hand-written row of a timing diagram: 0, 1, unknown (X), high impedance (Z) and bus cells with any text" onClick={addTimingLane}>
+            <LaneGlyph />
+            <span>Timing lane</span>
+          </button>
           <button className="tool" title="UART, SPI or I²C frames from text or hex bytes, with the decoded fields labelled" onClick={openProtocol}>
             <WaveGlyph kind="bits" variant="NRZ" />
             <span>UART / SPI / I²C…</span>

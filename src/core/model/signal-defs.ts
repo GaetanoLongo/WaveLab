@@ -208,6 +208,47 @@ export type GeneratorDef = GeneratorBase &
     | { generator: 'prbs'; params: PrbsParams }
   );
 
+/** State of a digital line: low, high, unknown (X), high impedance (Z). */
+export type LogicState = '0' | '1' | 'x' | 'z';
+
+/** One stretch of a timing signal, up to the start of the next one. */
+export interface TimingSegment {
+  /** Start time, LOCAL seconds (relative to timing.delay). Sorted, strictly increasing. */
+  t: number;
+  state: LogicState | 'bus';
+  /** Bus cell text (label markup allowed). */
+  label?: string;
+  /** Bus cell value, used by the numeric projection (absent = undefined). */
+  value?: number;
+  /** Bus cell fill: a WaveJSON colour digit '3' … '9' or #rrggbb. Absent: not coloured. */
+  fill?: string;
+  /** The transition INTO this segment may happen anywhere in [t − early, t + late] (stored, not drawn yet). */
+  early?: number;
+  late?: number;
+}
+
+/** Cycle grid a timing signal was written on (the wave shorthand counts in these cycles). */
+export interface CycleGrid {
+  /** Seconds. */
+  period: number;
+  /** Local time of cycle 0. */
+  origin: number;
+}
+
+/** Hand-written timing diagram: states that numbers cannot express (Z, X, cells with free text). */
+export interface TimingParams {
+  /** At least one. */
+  segments: TimingSegment[];
+  /** Local end time (after the last start); outside the lane nothing is drawn and the value is undefined. */
+  end: number;
+  /** Numeric values of 0 and 1. */
+  low: number;
+  high: number;
+  /** Width of a transition in seconds, 0 = vertical edges (stored, not drawn yet). */
+  transition: number;
+  grid?: CycleGrid;
+}
+
 export const INFINITE: SignalWindow = { mode: 'infinite' };
 
 export function defaultTiming(frequency = 50): Timing {

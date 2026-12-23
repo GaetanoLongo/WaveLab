@@ -6,20 +6,29 @@
 
 import type { Figure, LaneStyle } from '../model/project';
 import { isHeavySignal } from '../signals/budget';
+import { spanAt } from '../signals/timing';
 import type { SignalEval } from '../signals/types';
 import { formatSI } from '../units/si';
 import { hatchConvex } from './hatch';
-import { estimateWidth } from './mathtext';
+import { estimateWidth, plainText } from './mathtext';
 import type { Dash, SceneItem } from './scene';
 import { fullRange } from './viewport';
 
-/** WaveDrom-like pale cell fills: yellow, orange, blue, green. */
-export const BUS_FILLS = ['#ffffb4', '#ffe0b9', '#b9e0ff', '#b4ffb4'] as const;
+/** Pale cell fills of WaveDrom, for the WaveJSON digits 3 … 9 (yellow, orange, blue, cyan, green, purple, pink). */
+export const BUS_FILLS = ['#ffffb4', '#ffe0b9', '#b9e0ff', '#ccfdfe', '#cdfdc5', '#f0c1fb', '#f8d0ce'] as const;
+
+/** Colour of a timing segment's `fill` (WaveJSON digit or #rrggbb); undefined when it has none. */
+export const cellColor = (fill: string | undefined): string | undefined => (fill?.startsWith('#') ? fill : BUS_FILLS[Number(fill ?? NaN) - 3]);
+
+/** Lane setting of a signal in a figure, whatever its mode: timing signals are lanes unless set otherwise. */
+export function laneSetting(fig: Pick<Figure, 'lanes'>, signalId: string, signal: SignalEval): LaneStyle | undefined {
+  return fig.lanes?.[signalId] ?? (signal.states ? { display: signal.states.some((s) => s.state === 'bus') ? 'bus' : 'logic' } : undefined);
+}
 
 /** Lane presentation of a signal in a figure; undefined = ordinary trace. */
 export function activeLane(fig: Pick<Figure, 'mode' | 'lanes'>, signalId: string, signal: SignalEval): LaneStyle | undefined {
   if (fig.mode !== 'stacked') return undefined;
-  const lane = fig.lanes?.[signalId];
+  const lane = laneSetting(fig, signalId, signal);
   if (!lane || lane.display === 'analog') return undefined;
   // Bus cells need constant stretches: a signal edited into a sine goes back to its trace.
   if (lane.display === 'bus' && !signal.piecewiseConstant) return undefined;
@@ -44,15 +53,17 @@ export function laneLevels(signal: SignalEval, lane: LaneStyle): { lo: number; h
   return { lo, hi, threshold: lane.threshold ?? (flat ? Number.MIN_VALUE : (lo + hi) / 2) };
 }
 
-/** `dense` = more changes than can be told apart (drawn as a solid band). */
-export type LaneState = '0' | '1' | 'x' | 'bus' | 'dense';
+/** `dense` = more changes than can be told apart (drawn as a solid band); `none` = outside a timing signal (empty). */
+export type LaneState = '0' | '1' | 'x' | 'z' | 'bus' | 'dense' | 'none';
 
 export interface LaneRun {
   t0: number;
   t1: number;
   state: LaneState;
-  /** Bus runs: the value of the cell. */
+  /** Bus runs: the value of the cell, and in timing signals its own text and fill. */
   value?: number;
+  label?: string;
+  fill?: string;
 }
 
 const MAX_LANE_FEATURES = 20_000;
@@ -60,6 +71,7 @@ const MAX_LANE_FEATURES = 20_000;
 /** Runs of constant state over [t0, t1]: exact at jumps, by bisection where a sloped signal crosses the threshold. */
 export function laneRuns(s: SignalEval, lane: LaneStyle, threshold: number, t0: number, t1: number): LaneRun[] {
   if (!(t1 > t0)) return [];
+  if (s.states) return writtenRuns(s.states, t0, t1);
   const { features, truncated } = s.features(t0, t1, MAX_LANE_FEATURES);
   // A signal over its compute budget answers "undefined": that is not an unknown state.
   if (isHeavySignal(s)) return [];
@@ -109,6 +121,42 @@ export function laneRuns(s: SignalEval, lane: LaneStyle, threshold: number, t0: 
   return isHeavySignal(s) ? [] : runs;
 }
 
+/** Runs of a timing signal: its states as written, equal neighbours joined (except cells). */
+function writtenRuns(states: NonNullable<SignalEval['states']>, t0: number, t1: number): LaneRun[] {
+  const runs: LaneRun[] = [];
+  const push = (r: LaneRun) => {
+    const last = runs[runs.length - 1];
+    if (last && last.state === r.state && r.state !== 'bus') last.t1 = r.t1;
+    else runs.push(r);
+  };
+  const start = states[0]!.t0;
+  const end = states[states.length - 1]!.t1;
+  if (start >= t1 || end <= t0) return [];
+  if (start > t0) push({ t0, t1: start, state: 'none' });
+  for (const s of states) {
+    if (s.t1 <= t0) continue;
+    if (s.t0 >= t1) break;
+    push({
+      t0: Math.max(t0, s.t0),
+      t1: Math.min(t1, s.t1),
+      state: s.state,
+      ...(s.value !== undefined ? { value: s.value } : {}),
+      ...(s.label !== undefined ? { label: s.label } : {}),
+      ...(s.fill !== undefined ? { fill: s.fill } : {}),
+    });
+  }
+  if (end < t1) push({ t0: end, t1, state: 'none' });
+  return runs;
+}
+
+/** Is a pointer `dy` px above the bottom row of a lane `h` px high on the waveform of a timing signal? */
+export function onWritten(s: SignalEval, t: number, dy: number, h: number, tol: number): boolean {
+  const state = s.states && spanAt(s.states, t)?.state;
+  if (!state) return false;
+  if (state === 'bus' || state === 'x') return true;
+  return Math.abs(dy - (state === '1' ? h : state === 'z' ? h / 2 : 0)) <= tol;
+}
+
 /** Text of a bus cell. Hexadecimal and binary need whole numbers; others are written in decimal. */
 export function formatBusValue(v: number, format: LaneStyle['busFormat'], unit = '', digits?: number): string {
   if (format === 'si') return formatSI(v, unit, digits ?? 4);
@@ -138,6 +186,12 @@ export function fitCell(text: string, room: number, size: number): string {
   return n >= 1 ? `${text.slice(0, n)}…` : '';
 }
 
+/** A written cell text for `room` px. One that is cut loses its markup, so no command is cut in half. */
+export function cellLabel(label: string, room: number, size: number): string {
+  if (estimateWidth(label, size) <= room) return label;
+  return fitCell(plainText(label), room, size).replace(/[\\_^{}$]/g, '\\$&');
+}
+
 export interface LaneDrawing {
   /** Pixel position of a time, and the plot's left and right edges. */
   x(t: number): number;
@@ -154,6 +208,8 @@ export interface LaneDrawing {
   text: string;
   hatch: string;
   fill: string;
+  /** Colour of a cell with a fill of its own. */
+  cellFill?(fill: string): string;
   unit: string;
   clipId?: string;
   dataId?: string;
@@ -167,7 +223,7 @@ const CELL_SLANT = 0.3;
 /** Neighbouring runs too narrow to be told apart become one band. */
 function mergeDense(runs: LaneRun[], x: (t: number) => number): LaneRun[] {
   const out: LaneRun[] = [];
-  const thin = (r: LaneRun) => r.state === 'dense' || x(r.t1) - x(r.t0) < 1.5;
+  const thin = (r: LaneRun) => r.state === 'dense' || (r.state !== 'none' && x(r.t1) - x(r.t0) < 1.5);
   for (let i = 0; i < runs.length; ) {
     let j = i;
     while (j < runs.length && thin(runs[j]!)) j++;
@@ -188,15 +244,17 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
   if (runs.length === 0) return [];
   const { top, bottom, clipId, dataId } = d;
   const mid = (top + bottom) / 2;
-  const isLevel = (r: LaneRun | undefined) => r?.state === '0' || r?.state === '1';
-  const level = (r: LaneRun) => (r.state === '1' ? top : bottom);
+  const isLevel = (r: LaneRun | undefined) => r?.state === '0' || r?.state === '1' || r?.state === 'z';
+  const level = (r: LaneRun) => (r.state === '1' ? top : r.state === 'z' ? mid : bottom);
+  /** Neighbours without a drawn transition: the lane ends (or turns into a band) with a straight cut. */
+  const isCut = (r: LaneRun | undefined) => !r || r.state === 'dense' || r.state === 'none';
   // Boundaries: the state goes on beyond the visible window, so the outer ones lie outside it.
   const xs = [d.left - 20, ...runs.slice(1).map((r) => d.x(r.t0)), d.right + 20];
   // Half width of each transition, centred on the exact time of the edge.
   const half = xs.map((_, i) => {
     const a = runs[i - 1];
     const b = runs[i];
-    if (!a || !b || a.state === 'dense' || b.state === 'dense') return 0;
+    if (!a || !b || isCut(a) || isCut(b)) return 0;
     const w = isLevel(a) && isLevel(b) ? LOGIC_SLANT : Math.max(LOGIC_SLANT, CELL_SLANT * (bottom - top));
     return Math.min(w, 0.4 * Math.min(xs[i]! - xs[i - 1]!, xs[i + 1]! - xs[i]!)) / 2;
   });
@@ -211,7 +269,9 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
 
   /** Side of a cell towards neighbour `n`: slanted from a level, pointed towards a cell. `dir` = −1 left, 1 right. */
   const side = (x: number, h: number, n: LaneRun | undefined, dir: -1 | 1): number[] => {
-    if (!n || n.state === 'dense') return dir < 0 ? [x, bottom, x, top] : [x, top, x, bottom];
+    if (!n || isCut(n)) return dir < 0 ? [x, bottom, x, top] : [x, top, x, bottom];
+    // The centre line of Z runs into the point of the cell.
+    if (n.state === 'z') return dir < 0 ? [x + h, bottom, x - h, mid, x + h, top] : [x - h, top, x + h, mid, x - h, bottom];
     if (isLevel(n)) {
       const atTop = n.state === '1' ? x + dir * h : x - dir * h;
       const atBottom = n.state === '1' ? x - dir * h : x + dir * h;
@@ -221,6 +281,7 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
   };
 
   runs.forEach((r, i) => {
+    if (r.state === 'none') return;
     const xl = xs[i]!;
     const xr = xs[i + 1]!;
     const hl = half[i]!;
@@ -232,7 +293,7 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
       if (!next || !isLevel(next)) {
         wave.push(line);
         line = [];
-      } else if ((lane.arrows === 'rise' && next.state === '1') || (lane.arrows === 'fall' && next.state === '0')) {
+      } else if ((lane.arrows === 'rise' && r.state === '0' && next.state === '1') || (lane.arrows === 'fall' && r.state === '1' && next.state === '0')) {
         const s = Math.min(4.5, (bottom - top) * 0.25);
         // Left out where the edges are too close together to tell the arrows apart.
         if (Math.min(xr - xl, xs[i + 2]! - xr) > 2.2 * s && xr > d.left - s && xr < d.right + s) {
@@ -250,14 +311,20 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
     }
     if (r.state === 'x') hatch.push(...hatchConvex(points));
     else {
-      fills.push({ type: 'poly', points, fill: d.fill, clipId, dataId });
+      fills.push({ type: 'poly', points, fill: r.fill !== undefined && d.cellFill ? d.cellFill(r.fill) : d.fill, clipId, dataId });
       // Centred in the visible part of the cell.
       const a = Math.max(xl + hl, d.left) + 2;
       const b = Math.min(xr - hr, d.right) - 2;
-      const text = busCellText(r.value!, lane.busFormat, d.unit, b - a, d.fontSize);
+      const text = r.label !== undefined ? cellLabel(r.label, b - a, d.fontSize) : r.value !== undefined ? busCellText(r.value, lane.busFormat, d.unit, b - a, d.fontSize) : '';
       if (text) texts.push({ type: 'text', x: (a + b) / 2, y: mid, text, size: d.fontSize, fill: d.text, anchor: 'middle', baseline: 'middle' });
     }
-    outlines.push([...points, points[0]!, points[1]!]);
+    // Where the lane ends, the cell stays open like the lines of the other states.
+    const openLeft = runs[i - 1]?.state === 'none';
+    const openRight = runs[i + 1]?.state === 'none';
+    if (openLeft && openRight) outlines.push(points.slice(2, -2), [...points.slice(-2), ...points.slice(0, 2)]);
+    else if (openRight) outlines.push([...points.slice(-2), ...points.slice(0, -2)]);
+    else if (openLeft) outlines.push([...points.slice(2), ...points.slice(0, 2)]);
+    else outlines.push([...points, points[0]!, points[1]!]);
   });
 
   const stroke = (polylines: number[][], width: number, dash: Dash, opacity?: number): SceneItem[] =>

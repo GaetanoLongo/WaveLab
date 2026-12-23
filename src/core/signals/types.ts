@@ -45,6 +45,18 @@ export interface Impulse {
   weight: number;
 }
 
+/** Stretch of a timing signal in global time (zero-length ones are left out). */
+export interface StateSpan {
+  t0: number;
+  t1: number;
+  state: '0' | '1' | 'x' | 'z' | 'bus';
+  value?: number;
+  label?: string;
+  fill?: string;
+  /** Position of the segment in the definition. */
+  index: number;
+}
+
 export interface SignalEval {
   value(t: number): number;
   /** All features with t0 <= t <= t1, sorted by time. */
@@ -63,6 +75,8 @@ export interface SignalEval {
   readonly warnings?: string[];
   /** Constant between its features (only jumps): logic signals, square waves, step tables. */
   readonly piecewiseConstant?: boolean;
+  /** Timing signals: the written states, back to back. Lanes draw these; `value` is only their numeric projection. */
+  readonly states?: readonly StateSpan[];
 }
 
 export const DEFAULT_MAX_FEATURES = 100_000;

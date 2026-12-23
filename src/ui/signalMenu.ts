@@ -1,6 +1,7 @@
 /** Right-click entries of a signal (shared by the plot and the signal list). */
 
-import type { SignalDef } from '../core/model/project';
+import type { SignalDef, TimingSignalDef } from '../core/model/project';
+import { laneSetting } from '../core/plot/lanes';
 import { compiled } from '../state/compiled';
 import { actions, activeFigure, editor } from '../state/store';
 import type { MenuItem } from './ContextMenu';
@@ -10,9 +11,17 @@ function laneItems(s: SignalDef): MenuItem[] {
   const st = editor.getState();
   const fig = activeFigure(st.project);
   if (!fig.panels.some((g) => g.traces.some((t) => t.signalId === s.id))) return [];
-  const now = fig.lanes?.[s.id]?.display ?? 'analog';
-  const steps = !!compiled(s, st.project).piecewiseConstant;
+  const signal = compiled(s, st.project);
+  const now = laneSetting(fig, s.id, signal)?.display ?? 'analog';
+  const steps = !!signal.piecewiseConstant;
   const items: MenuItem[] = ['separator'];
+  if (s.kind === 'timing') {
+    // Its segments say what is a level and what is a cell, so there is only one kind of lane.
+    if (now !== 'analog') items.push({ label: 'Show as analog', title: 'Numeric values in this figure: X and Z are undefined', onClick: () => actions.setLane(s.id, { display: 'analog' }) });
+    else items.push({ label: 'Show as timing lane', onClick: () => actions.setLane(s.id, { display: laneSetting({}, s.id, signal)!.display }) });
+    items.push('separator');
+    return items;
+  }
   if (now !== 'logic') items.push({ label: 'Show as logic lane', title: 'Compact 0 / 1 row in this figure (stacked mode)', onClick: () => actions.setLane(s.id, { display: 'logic' }) });
   if (now !== 'bus')
     items.push({
@@ -22,6 +31,18 @@ function laneItems(s: SignalDef): MenuItem[] {
       onClick: () => actions.setLane(s.id, { display: 'bus' }),
     });
   if (now !== 'analog') items.push({ label: 'Show as analog', onClick: () => actions.setLane(s.id, { display: 'analog' }) });
+  items.push('separator');
+  return items;
+}
+
+/** Entries for the segment of a timing signal under the pointer. */
+export function segmentMenuItems(s: TimingSignalDef, segment: number, editText: () => void): MenuItem[] {
+  const now = s.segments[segment]?.state;
+  const items: MenuItem[] = [];
+  if (now === 'bus') items.push({ label: 'Edit cell text… (double-click)', disabled: s.locked, onClick: editText });
+  for (const [state, label] of [['0', 'Set to 0'], ['1', 'Set to 1'], ['x', 'Set to X (unknown)'], ['z', 'Set to Z (high impedance)'], ['bus', 'Set to bus cell']] as const) {
+    if (state !== now) items.push({ label, disabled: s.locked, onClick: () => actions.setSegmentState(s.id, segment, state) });
+  }
   items.push('separator');
   return items;
 }

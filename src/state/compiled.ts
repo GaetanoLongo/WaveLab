@@ -59,7 +59,7 @@ export function compiled(def: SignalDef, project: Project): SignalEval {
 function compileIn(def: SignalDef, memo: ProjectMemo, visiting: Set<string>): SignalEval {
   const done = memo.done.get(def);
   if (done) return done;
-  if (def.kind === 'generator') {
+  if (def.kind !== 'derived') {
     let e = cache.get(def);
     if (!e) {
       e = { ev: compileSignal(def), deps: new Map() };

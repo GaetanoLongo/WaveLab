@@ -266,7 +266,7 @@ Each phase ends with `npm run typecheck && npm test` green, and e2e for any UI p
 |---|---|---|
 | 1 ✓ | Scene `poly` item and analytic hatching; SVG, composeScenes and TikZ support | Unit tests: hatch segments stay inside a hexagon; SVG contains the polygon; PDF export of a test scene opens. |
 | 2 ✓ | **Lane display** of existing signals (logic, bus with formatting, NaN as X, clock arrows), lane layout heights, name in margin | The UART "Hi" frame and a PWM gate set display as lanes next to an analog trace; export PNG/SVG/PDF/TikZ match the screen; `mix_pwm.svg` can be reproduced approximately. |
-| 3 | **Timing signal kind**: model, numeric projection, file read/validate, store actions, properties panel with wave shorthand + segment table, drag transitions | Round-trip save/open; fuzz the shorthand parser; expressions on a timing signal work; CONVENTIONS.md section written. |
+| 3 ✓ | **Timing signal kind**: model, numeric projection, file read/validate, store actions, properties panel with wave shorthand + segment table, drag transitions | Round-trip save/open; fuzz the shorthand parser; expressions on a timing signal work; CONVENTIONS.md section written. |
 | 4 | **WaveJSON import/export**, cycle grid with tick/tock numbers, gap marks, groups | All five fixtures in `docs/design/timing/wavejson/` import and look like `reference/wavedrom_*.png` (side by side, by eye); export → import is identical for grid-aligned lanes. |
 | 5 | Edge-anchored annotations, `{Δt}` labels, `edge` arcs from WaveJSON | `arcs.json` imports with t<sub>SU</sub>/t<sub>H</sub>/t<sub>PD</sub> attached; moving an edge updates the numbers. |
 | 6 | Uncertainty windows, finite transition width in seconds | A t<sub>PD(min)</sub>…t<sub>PD(max)</sub> window renders on screen and in all exports. |
@@ -278,6 +278,8 @@ Phases 1–2 already deliver the "analog + digital in one figure" story without 
 ## 12. Assumptions and things not verified
 
 - The WaveJSON semantics in §8.2 come from general knowledge. The characters used in the fixtures (`p P 0 1 x z = 3 4 5 6 . | h l`, groups, `node`/`edge`, `head`/`foot`, `phase`, `hscale`) were rendered with WaveDrom 3.11.1 and behaved as described. `u`/`d` and `period` were not exercised.
+- ✓ The lanes of `states.json`, typed as timing signals, look like `reference/wavedrom_states.png` on screen, in PNG, PDF and compiled TikZ (phase 3, by eye). In PDF, right-aligned names sit too far right (long ones touch the plot): an older problem of the PDF text, not of the lanes. Differences: no arrow on a clock edge at the very start of the lane, and Z is entered with a straight edge, not a curve.
+- The cell colours of the digits 3 to 6 were read from the reference images. Those of 7, 8 and 9 come from memory and are not checked.
 - Whether `svg2pdf.js` renders SVG `<pattern>`: still unknown, no longer needed. ✓ The analytic hatching and polygons were checked in PDF and in compiled TikZ (phase 1).
 - ✓ How NaN feature limits behave (phase 2, unit tests in `lanes.test.ts`): snapping skips edges with an undefined side; edge measurements use only the defined stretches.
 - JEDEC symbol standards: not checked.

@@ -9,7 +9,7 @@
 import { current, produce, type Draft } from 'immer';
 import { useStore } from 'zustand';
 import { createStore } from 'zustand/vanilla';
-import { defaultGenerator } from '../core/model/defaults';
+import { defaultGenerator, defaultTimingParams } from '../core/model/defaults';
 import { paletteColor } from '../core/model/palette';
 import { createsCycle, dependents, directDeps, storedAst } from '../core/model/deps';
 import {
@@ -27,9 +27,14 @@ import {
   type Project,
   type SavedView,
   type SignalDef,
+  type TimingSignalDef,
 } from '../core/model/project';
 import { ExprError, isLogic, nameToken, parseExpr, print, refsOf, splitAssignment, storedRef, type Node } from '../core/expr/parse';
-import type { GeneratorKind } from '../core/model/signal-defs';
+import type { CycleGrid, GeneratorKind, TimingSegment } from '../core/model/signal-defs';
+import { carryOver, parseWave, rescale, splitData, formatWave } from '../core/io/wavejson';
+import { MAX_LABEL, MAX_TIME } from '../core/io/project-file';
+import { clampTransition, mergeEqual, withState } from '../core/signals/timing';
+import { laneSetting } from '../core/plot/lanes';
 import type { Range } from '../core/plot/range';
 import { fitTimeRange } from '../core/plot/viewport';
 import { rangeOf } from '../core/plot/range';
@@ -242,17 +247,49 @@ function dropLane(fig: Draft<Figure>, signalId: string): void {
   if (Object.keys(fig.lanes).length === 0) delete fig.lanes;
 }
 
-/** Bit time of a bit-sequence or PRBS signal, or of the first such input behind an expression. */
+/** Merge lane settings of a signal into a figure. `start` = its setting without an entry. */
+function patchLane(fig: Draft<Figure>, signalId: string, patch: Partial<LaneStyle>, start: LaneStyle): void {
+  const next: LaneStyle = { ...(fig.lanes?.[signalId] ?? start), ...patch };
+  for (const k of Object.keys(next) as Array<keyof LaneStyle>) if (next[k] === undefined) delete next[k];
+  (fig.lanes ??= {})[signalId] = next;
+}
+
+/** Cycle grid of a timing signal; one that has none counts microseconds from its first segment. */
+export const timingGrid = (s: TimingSignalDef): CycleGrid => s.grid ?? { period: 1e-6, origin: s.segments[0]!.t };
+
+/** Largest 1-2-5 number not above x. */
+function step125(x: number): number {
+  const e = Math.floor(Math.log10(x));
+  const m = x / 10 ** e;
+  return Number(`${m >= 5 ? 5 : m >= 2 ? 2 : 1}e${e}`);
+}
+
+/** Bit time of a bit-sequence or PRBS signal (cycle period of a timing signal), or of the first such input behind an expression. */
 export function bitTimeOf(p: Project, s: SignalDef, seen = new Set<string>()): number | undefined {
   if (seen.has(s.id)) return undefined;
   seen.add(s.id);
   if (s.kind === 'generator') return s.generator === 'bits' || s.generator === 'prbs' ? s.params.bitTime : undefined;
+  if (s.kind === 'timing') return s.grid?.period;
   for (const id of directDeps(s)) {
     const d = p.signals.find((x) => x.id === id);
     const bt = d && bitTimeOf(p, d, seen);
     if (bt !== undefined) return bt;
   }
   return undefined;
+}
+
+function setLabel(g: Draft<TimingSegment>, text: string): void {
+  if (text) g.label = text;
+  else delete g.label;
+}
+
+/** Why sorted segments ending at `end` cannot be used (null if they can). */
+function segmentsError(segments: readonly TimingSegment[], end: number): string | null {
+  if (segments.length === 0) return 'A timing lane needs at least one segment.';
+  if (segments.some((g, i) => i > 0 && !(g.t > segments[i - 1]!.t))) return 'Two segments cannot start at the same time.';
+  if (!(end > segments[segments.length - 1]!.t)) return 'The last segment must start before the end of the lane.';
+  if (Math.abs(end) > MAX_TIME || Math.abs(segments[0]!.t) > MAX_TIME) return `Times must stay within ±${MAX_TIME.toLocaleString('en')} s.`;
+  return null;
 }
 
 function uniqueName(p: Project, base: string): string {
@@ -512,13 +549,15 @@ export const actions = {
 
   /** Draw a signal of the active figure as a timing lane (merges into its lane settings), or as its ordinary trace. */
   setLane(signalId: string, patch: Partial<LaneStyle>) {
+    const p = get().project;
+    const sig = findSignal(p, signalId);
+    // A timing signal is a lane without any entry, so its ordinary trace has to be asked for explicitly.
+    const start = (sig?.kind === 'timing' && laneSetting({}, signalId, compiled(sig, p))) || { display: 'logic' as const };
     commit((d) => {
       const fig = activeFigure(d);
       if (!fig.panels.some((g) => g.traces.some((t) => t.signalId === signalId))) return;
-      if (patch.display === 'analog') return dropLane(fig, signalId);
-      const next: LaneStyle = { ...(fig.lanes?.[signalId] ?? { display: 'logic' }), ...patch };
-      for (const k of Object.keys(next) as Array<keyof LaneStyle>) if (next[k] === undefined) delete next[k];
-      (fig.lanes ??= {})[signalId] = next;
+      if (patch.display === 'analog' && sig?.kind !== 'timing') return dropLane(fig, signalId);
+      patchLane(fig, signalId, patch, start);
     });
     if (patch.display && patch.display !== 'analog' && activeFigure(get().project).mode === 'overlay') notify('Lanes are drawn in stacked mode: switch this figure to Stacked to see it.');
   },
@@ -548,6 +587,129 @@ export const actions = {
     set({ selectedId: def.id });
     if (first) actions.fitAll();
     return def.id;
+  },
+
+  /**
+   * Add an empty timing lane; `stacked` switches the figure to stacked mode in the same undo step.
+   * Its cycle is that of the figure's last timing lane, else about a tenth of the view, or 1 µs in an empty figure.
+   */
+  addTimingSignal(stacked = false): string {
+    const p = get().project;
+    const first = p.signals.length === 0;
+    const [a, b] = get().view.xRange;
+    const shown = orderedSignals(p);
+    const beside = shown.filter((s) => s.kind === 'timing').pop();
+    const def: TimingSignalDef = {
+      id: newId(),
+      name: uniqueName(p, 'Lane'),
+      unit: '',
+      locked: false,
+      style: { color: nextColor(p), lineWidth: 1.6, dash: 'solid', visible: true, showInLegend: true },
+      kind: 'timing',
+      timing: { delay: 0 },
+      ...defaultTimingParams(beside ? timingGrid(beside).period : shown.length === 0 ? 1e-6 : step125((b - a) / 10)),
+    };
+    commit((d) => {
+      d.signals.push(def);
+      const fig = activeFigure(d);
+      targetGroup(fig).traces.push({ signalId: def.id });
+      if (stacked) fig.mode = 'stacked';
+    });
+    set({ selectedId: def.id });
+    if (first || shown.length === 0) actions.fitAll();
+    return def.id;
+  },
+
+  /** Edit a timing signal (no-op for the other kinds). */
+  updateTiming(id: string, recipe: (s: Draft<TimingSignalDef>) => void, key?: string) {
+    actions.updateSignal(id, (s) => void (s.kind === 'timing' && recipe(s)), key);
+  },
+
+  /**
+   * Replace the states of a timing signal by a wave in WaveJSON shorthand. The bus cells keep their texts
+   * and values in order. Returns a message if the wave cannot be read.
+   */
+  setWave(id: string, wave: string): string | null {
+    const sig = findSignal(get().project, id);
+    if (sig?.kind !== 'timing') return 'Not a timing signal.';
+    if (sig.locked) return `“${sig.name}” is locked — unlock it to edit.`;
+    const grid = timingGrid(sig);
+    const texts = sig.segments.filter((s) => s.state === 'bus').map((s) => s.label ?? '');
+    const w = parseWave(wave, texts, grid);
+    if (typeof w === 'string') return w;
+    // Arrows belong to the figure's lane: P, N, H, L set them, and taking the letter away removes them.
+    const p = get().project;
+    const lane = laneSetting(activeFigure(p), id, compiled(sig, p));
+    const had = /[PN]/.test(formatWave(sig, grid, lane?.arrows)?.wave ?? '');
+    commit((d) => {
+      const s = d.signals.find((x) => x.id === id);
+      if (s?.kind !== 'timing') return;
+      Object.assign(s, { segments: carryOver(sig.segments, w.segments, grid.period), end: w.end, grid });
+      if (w.arrows !== lane?.arrows && (w.arrows || had)) {
+        patchLane(activeFigure(d), id, { arrows: w.arrows }, { display: w.cells ? 'bus' : 'logic' });
+      }
+    });
+    if (w.gaps) notify('Gap marks “|” are not drawn yet: they are read as “.”.');
+    return null;
+  },
+
+  /** Texts of the bus cells in order, typed in one line (see `splitData`). Returns a message if they cannot be used. */
+  setCellTexts(id: string, text: string): string | null {
+    const sig = findSignal(get().project, id);
+    if (sig?.kind !== 'timing') return 'Not a timing signal.';
+    const texts = splitData(text);
+    if (texts.some((x) => x.length > MAX_LABEL)) return `A cell text is longer than ${MAX_LABEL} characters.`;
+    const cells = sig.segments.filter((s) => s.state === 'bus').length;
+    actions.updateTiming(id, (s) => {
+      let k = 0;
+      for (const g of s.segments) if (g.state === 'bus') setLabel(g, texts[k++] ?? '');
+    });
+    if (texts.length > cells) notify(`${texts.length - cells} text(s) left out: the wave has ${cells} bus cell(s).`);
+    return null;
+  },
+
+  /** Change the cycle period. A lane that lies on its cycle grid is stretched with it, otherwise its times stay. */
+  setCyclePeriod(id: string, period: number): string | null {
+    const sig = findSignal(get().project, id);
+    if (sig?.kind !== 'timing') return 'Not a timing signal.';
+    const grid = timingGrid(sig);
+    const next = formatWave(sig, grid) ? rescale(sig, grid, period) : { segments: sig.segments, end: sig.end };
+    const err = segmentsError(next.segments, next.end);
+    if (err) return err;
+    actions.updateTiming(id, (s) => void Object.assign(s, next, { grid: { ...grid, period } }));
+    return null;
+  },
+
+  /** Replace the segment table; it is sorted by time first. Returns a message if the times do not work out. */
+  setSegments(id: string, segments: TimingSegment[], end?: number): string | null {
+    const sig = findSignal(get().project, id);
+    if (sig?.kind !== 'timing') return 'Not a timing signal.';
+    const sorted = [...segments].sort((a, b) => a.t - b.t);
+    const err = segmentsError(sorted, end ?? sig.end);
+    if (err) return err;
+    actions.updateTiming(id, (s) => void Object.assign(s, { segments: sorted, end: end ?? sig.end }));
+    return null;
+  },
+
+  /** Move the transition into segment `index` to global time `t`, between its neighbours. */
+  moveTransition(id: string, index: number, t: number, key?: string) {
+    actions.updateTiming(id, (s) => {
+      const g = s.segments[index];
+      if (g && index > 0) g.t = clampTransition(s, index, t - s.timing.delay);
+    }, key);
+  },
+
+  setSegmentState(id: string, index: number, state: TimingSegment['state']) {
+    actions.updateTiming(id, (s) => {
+      if (!s.segments[index] || s.segments[index]!.state === state) return;
+      s.segments = mergeEqual(s.segments.map((g, i) => (i === index ? withState(current(g), state) : g)));
+    });
+  },
+
+  setSegmentLabel(id: string, index: number, label: string) {
+    const text = label.trim();
+    if (text.length > MAX_LABEL) return notify(`A cell text can have at most ${MAX_LABEL} characters.`);
+    actions.updateTiming(id, (s) => void (s.segments[index] && setLabel(s.segments[index]!, text)));
   },
 
   /** Insert a copy of `src` right after `afterId` (or at the end). */
@@ -658,6 +820,13 @@ export const actions = {
         if (s.kind !== 'derived') return;
         if (isLogic(ast)) [s.logicHigh, s.logicLow] = [s.logicLow, s.logicHigh];
         else s.expr = print({ k: 'neg', a: ast }, storedRef);
+      });
+      return;
+    }
+    if (target?.kind === 'timing') {
+      actions.updateTiming(id, (s) => {
+        [s.low, s.high] = [neg(s.low), neg(s.high)];
+        for (const g of s.segments) if (g.value !== undefined) g.value = neg(g.value);
       });
       return;
     }
@@ -1047,10 +1216,10 @@ export const actions = {
 
   /** Set a signal's position on the timeline. Use one `key` per drag gesture. */
   setDelay(id: string, delay: number, key?: string) {
-    actions.updateGenerator(id, (s) => void (s.timing.delay = delay), key);
+    actions.updateSignal(id, (s) => void (s.kind !== 'derived' && (s.timing.delay = delay)), key);
   },
 
-  /** Edit a generator signal (no-op for derived signals). */
+  /** Edit a generator signal (no-op for the other kinds). */
   updateGenerator(id: string, recipe: (s: Draft<GeneratorSignalDef>) => void, key?: string) {
     actions.updateSignal(
       id,
@@ -1168,7 +1337,7 @@ export const actions = {
     const sig = findSignal(p, id);
     const ref = findSignal(p, refId);
     if (!sig || !ref) return 'Select a signal and a reference.';
-    if (sig.kind !== 'generator') return 'Derived signals follow their inputs; use delay() to shift them.';
+    if (sig.kind === 'derived') return 'Derived signals follow their inputs; use delay() to shift them.';
     const s = compiled(sig, p);
     const r = compiled(ref, p);
     const [v0, v1] = get().view.xRange;

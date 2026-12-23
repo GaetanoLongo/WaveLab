@@ -20,9 +20,10 @@ import {
   type Project,
   type SavedView,
   type SignalDef,
+  type SignalMeta,
   type SignalStyle,
 } from '../model/project';
-import { isPeriodicKind, type GeneratorKind, type SignalWindow, type Timing } from '../model/signal-defs';
+import { isPeriodicKind, type GeneratorKind, type SignalWindow, type Timing, type TimingSegment } from '../model/signal-defs';
 import { createsCycle, directDeps } from '../model/deps';
 import type { AxisStyle, FigureTitle, StyleOverrides } from '../plot/layout';
 import { ExprError, parseExpr } from '../expr/parse';
@@ -140,6 +141,7 @@ function readProject(v: unknown): Project {
 function readSignal(v: unknown, path: string): SignalDef {
   const s = obj(v, path);
   if (s.kind === 'derived') return readDerived(s, path);
+  if (s.kind === 'timing') return readTimingSignal(s, path);
   if (s.kind !== 'generator') throw new ProjectFileError(`${path}.kind "${String(s.kind)}" is not supported by this version.`);
   const generator = s.generator as GeneratorKind;
   if (!GENERATORS.includes(generator)) throw new ProjectFileError(`${path}.generator "${String(s.generator)}" is unknown.`);
@@ -148,17 +150,7 @@ function readSignal(v: unknown, path: string): SignalDef {
   const pp = obj(s.params, `${path}.params`);
   const n = (k: string) => num(pp[k], `${path}.params.${k}`);
   const nn = (k: string) => nonNeg(pp[k], `${path}.params.${k}`);
-  const base = {
-    id: str(s.id, `${path}.id`),
-    name: str(s.name, `${path}.name`),
-    unit: s.unit === undefined ? 'V' : str(s.unit, `${path}.unit`),
-    locked: s.locked === undefined ? false : bool(s.locked, `${path}.locked`),
-    style: readStyle(s.style, `${path}.style`),
-    kind: 'generator' as const,
-    timing,
-    window,
-  };
-  if (!base.id) throw new ProjectFileError(`${path}.id must not be empty.`);
+  const base = { ...readMeta(s, path), kind: 'generator' as const, timing, window };
   switch (generator) {
     case 'sine':
     case 'cosine':
@@ -270,6 +262,67 @@ function readSignal(v: unknown, path: string): SignalDef {
   }
 }
 
+/** Fields that every kind of signal has. */
+function readMeta(s: Record<string, unknown>, path: string): SignalMeta {
+  const id = str(s.id, `${path}.id`);
+  if (!id) throw new ProjectFileError(`${path}.id must not be empty.`);
+  return {
+    id,
+    name: str(s.name, `${path}.name`),
+    unit: s.unit === undefined ? 'V' : str(s.unit, `${path}.unit`),
+    locked: s.locked === undefined ? false : bool(s.locked, `${path}.locked`),
+    style: readStyle(s.style, `${path}.style`),
+  };
+}
+
+/** Longest text of a bus cell. */
+export const MAX_LABEL = 200;
+
+function readTimingSignal(s: Record<string, unknown>, path: string): SignalDef {
+  const span = (v: unknown, p: string) => nonNeg(time(v, p), p);
+  const segments = arr(s.segments, `${path}.segments`).map((v, i): TimingSegment => {
+    const p = `${path}.segments[${i}]`;
+    const g = obj(v, p);
+    if (!['0', '1', 'x', 'z', 'bus'].includes(g.state as string)) throw new ProjectFileError(`${p}.state must be "0", "1", "x", "z" or "bus".`);
+    const out: TimingSegment = { t: time(g.t, `${p}.t`), state: g.state as TimingSegment['state'] };
+    if (g.label !== undefined) {
+      out.label = str(g.label, `${p}.label`);
+      if (out.label.length > MAX_LABEL) throw new ProjectFileError(`${p}.label must not be longer than ${MAX_LABEL} characters.`);
+    }
+    if (g.value !== undefined) out.value = num(g.value, `${p}.value`);
+    if (g.fill !== undefined) {
+      out.fill = str(g.fill, `${p}.fill`);
+      if (!/^([3-9]|#[0-9a-fA-F]{6})$/.test(out.fill)) throw new ProjectFileError(`${p}.fill must be a digit from 3 to 9 or a #RRGGBB colour.`);
+    }
+    if (g.early !== undefined) out.early = span(g.early, `${p}.early`);
+    if (g.late !== undefined) out.late = span(g.late, `${p}.late`);
+    return out;
+  });
+  if (segments.length === 0) throw new ProjectFileError(`${path}.segments needs at least one segment.`);
+  segments.forEach((g, i) => {
+    if (i > 0 && !(g.t > segments[i - 1]!.t)) throw new ProjectFileError(`${path}.segments must be sorted by time, without equal times.`);
+  });
+  const end = time(s.end, `${path}.end`);
+  if (!(end > segments[segments.length - 1]!.t)) throw new ProjectFileError(`${path}.end must be after the start of the last segment.`);
+  let grid: { period: number; origin: number } | undefined;
+  if (s.grid !== undefined) {
+    const g = obj(s.grid, `${path}.grid`);
+    grid = { period: time(g.period, `${path}.grid.period`), origin: time(g.origin, `${path}.grid.origin`) };
+    if (!(grid.period > 0)) throw new ProjectFileError(`${path}.grid.period must be positive.`);
+  }
+  return {
+    ...readMeta(s, path),
+    kind: 'timing',
+    timing: { delay: time(obj(s.timing, `${path}.timing`).delay, `${path}.timing.delay`) },
+    segments,
+    end,
+    low: num(s.low, `${path}.low`),
+    high: num(s.high, `${path}.high`),
+    transition: s.transition === undefined ? 0 : span(s.transition, `${path}.transition`),
+    ...(grid ? { grid } : {}),
+  };
+}
+
 function readDerived(s: Record<string, unknown>, path: string): SignalDef {
   const expr = str(s.expr, `${path}.expr`);
   try {
@@ -281,14 +334,8 @@ function readDerived(s: Record<string, unknown>, path: string): SignalDef {
   }
   const resolution = s.resolution === undefined || s.resolution === null ? null : num(s.resolution, `${path}.resolution`);
   if (resolution !== null && !(resolution > 0)) throw new ProjectFileError(`${path}.resolution must be positive or null.`);
-  const id = str(s.id, `${path}.id`);
-  if (!id) throw new ProjectFileError(`${path}.id must not be empty.`);
   return {
-    id,
-    name: str(s.name, `${path}.name`),
-    unit: s.unit === undefined ? 'V' : str(s.unit, `${path}.unit`),
-    locked: s.locked === undefined ? false : bool(s.locked, `${path}.locked`),
-    style: readStyle(s.style, `${path}.style`),
+    ...readMeta(s, path),
     kind: 'derived',
     expr,
     logicHigh: s.logicHigh === undefined ? 1 : num(s.logicHigh, `${path}.logicHigh`),

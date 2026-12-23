@@ -3,12 +3,14 @@ import { figureToTikz } from '../export/tikz';
 import { defaultGenerator } from '../model/defaults';
 import type { LaneStyle } from '../model/project';
 import { compileGenerator } from '../signals/generator';
+import { compileTiming } from '../signals/timing';
+import type { TimingSegment } from '../model/signal-defs';
 import type { Feature, SignalEval } from '../signals/types';
-import { activeLane, busCellText, fitCell, formatBusValue, laneItems, laneLevels, laneRuns, type LaneDrawing, type LaneRun } from './lanes';
+import { activeLane, busCellText, cellLabel, fitCell, formatBusValue, laneItems, laneLevels, laneRuns, laneSetting, onWritten, type LaneDrawing, type LaneRun } from './lanes';
 import { buildFigure, computeLayout, LIGHT_TECHNICAL, panelsForGroups, tToPx, yToPx, type FigureInput, type TraceInput } from './layout';
 import { edgeMetrics } from '../measure/edges';
 import { snapPoints } from '../snap/points';
-import type { ScenePath, ScenePoly, SceneText } from './scene';
+import type { SceneItem, ScenePath, ScenePoly, SceneText } from './scene';
 
 /** Step signal: value v[i] from t[i] on. */
 function steps(t: number[], v: number[], end = t[t.length - 1]! + 1): SignalEval {
@@ -168,6 +170,71 @@ describe('lane drawing', () => {
   });
 });
 
+describe('lanes of timing signals', () => {
+  const timing = (segments: TimingSegment[], end: number, delay = 0) => compileTiming({ segments, end, low: 0, high: 1, transition: 0, timing: { delay } });
+  const s = timing([{ t: 0, state: '0' }, { t: 1, state: 'z' }, { t: 2, state: 'x' }, { t: 3, state: 'bus', label: 'A', fill: '4' }, { t: 4, state: 'bus', value: 5 }], 5);
+
+  it('are lanes by default in stacked mode, and an entry overrides that, "analog" included', () => {
+    const levels = timing([{ t: 0, state: '1' }], 1);
+    expect(activeLane({ mode: 'stacked' }, 'a', levels)).toEqual({ display: 'logic' });
+    expect(activeLane({ mode: 'stacked' }, 'a', s)).toEqual({ display: 'bus' });
+    expect(activeLane({ mode: 'overlay' }, 'a', s)).toBeUndefined();
+    expect(activeLane({ mode: 'stacked', lanes: { a: { display: 'analog' } } }, 'a', s)).toBeUndefined();
+    expect(laneSetting({ lanes: { a: { display: 'logic', arrows: 'rise' } } }, 'a', s)).toEqual({ display: 'logic', arrows: 'rise' });
+    expect(laneSetting({}, 'a', steps([0], [1]))).toBeUndefined();
+  });
+
+  it('draw the written states, not the numbers', () => {
+    expect(laneRuns(s, LOGIC, 0.5, 0, 5)).toEqual([
+      { t0: 0, t1: 1, state: '0' }, { t0: 1, t1: 2, state: 'z' }, { t0: 2, t1: 3, state: 'x' }, { t0: 3, t1: 4, state: 'bus', label: 'A', fill: '4' }, { t0: 4, t1: 5, state: 'bus', value: 5 },
+    ]);
+    expect(states(laneRuns(s, LOGIC, 0.5, 0, 5))).toBe(states(laneRuns(s, { display: 'bus' }, 0.5, 0, 5)));
+  });
+
+  it('are empty outside their time span, also when it is out of view', () => {
+    expect(laneRuns(timing([{ t: 0, state: '1' }, { t: 1, state: '1' }], 2, 1), LOGIC, 0.5, 0, 5).map((r) => [r.t0, r.t1, r.state])).toEqual([[0, 1, 'none'], [1, 3, '1'], [3, 5, 'none']]);
+    expect(laneRuns(s, LOGIC, 0.5, 6, 7)).toEqual([]);
+    expect(laneRuns(s, LOGIC, 0.5, -2, 0)).toEqual([]);
+  });
+
+  it('draw Z on the centre line, running into the point of a cell', () => {
+    const items = draw([{ t0: 0, t1: 40, state: '1' }, { t0: 40, t1: 70, state: 'z' }, { t0: 70, t1: 100, state: 'bus' }]) as ScenePath[];
+    const wave = items.filter((i) => i.type === 'path').pop()!;
+    expect(wave.polylines).toEqual([[-20, 10, 39, 10, 41, 20, 67, 20]]);
+    const cell = items.find((i) => (i as SceneItem).type === 'poly') as unknown as ScenePoly;
+    expect(cell.points.slice(0, 6)).toEqual([73, 30, 67, 20, 73, 10]);
+  });
+
+  it('use the text and the fill of the cell, and no text when it has neither text nor value', () => {
+    const items = draw([{ t0: 0, t1: 30, state: 'bus', label: 'D_{0}', value: 3, fill: '3' }, { t0: 30, t1: 60, state: 'bus' }, { t0: 60, t1: 100, state: 'bus', value: 3 }], { display: 'bus' }, { fill: '#ffffff', cellFill: (f) => `fill ${f}` });
+    expect(items.filter((i): i is SceneText => i.type === 'text').map((t) => t.text)).toEqual(['D_{0}', '3']);
+    expect(items.filter((i): i is ScenePoly => i.type === 'poly').map((c) => c.fill)).toEqual(['fill 3', '#ffffff', '#ffffff']);
+  });
+
+  it('leave a cell open where the lane begins and ends', () => {
+    const items = draw([{ t0: 0, t1: 20, state: 'none' }, { t0: 20, t1: 80, state: 'bus' }, { t0: 80, t1: 100, state: 'none' }]) as ScenePath[];
+    const outline = items.filter((i) => i.type === 'path').flatMap((i) => i.polylines);
+    expect(outline).toEqual([[20, 10, 80, 10], [80, 30, 20, 30]]);
+  });
+
+  it('put arrows on 0 → 1 and 1 → 0 only', () => {
+    const items = draw([{ t0: 0, t1: 20, state: 'z' }, { t0: 20, t1: 40, state: '1' }, { t0: 40, t1: 60, state: '0' }, { t0: 60, t1: 100, state: '1' }], { ...LOGIC, arrows: 'rise' });
+    expect(items.filter((i): i is ScenePoly => i.type === 'poly').map((i) => i.points[0])).toEqual([60]);
+  });
+
+  it('cut a long text without cutting its markup', () => {
+    expect(cellLabel('D_{0}', 100, 11)).toBe('D_{0}');
+    const cut = cellLabel('address_{long} value', 40, 11);
+    expect(cut).toMatch(/…$/);
+    expect(cut).not.toMatch(/(^|[^\\])[_{}]/);
+  });
+
+  it('are hit on the drawn row, or anywhere in a cell', () => {
+    const at = (t: number, dy: number) => onWritten(s, t, dy, 20, 4);
+    expect([at(0.5, 0), at(0.5, 10), at(1.5, 10), at(1.5, 0), at(2.5, 10), at(3.5, 15), at(6, 0)]).toEqual([true, false, true, false, true, true, false]);
+  });
+});
+
 const trace = (id: string, signal: SignalEval, lane?: LaneStyle): TraceInput => ({ id, name: id, signal, color: '#0072B2', lineWidth: 1.6, dash: 'solid', unit: 'V', lane });
 const figure = (groups: Array<{ id: string; name?: string; share?: boolean; traces: TraceInput[] }>, over: Partial<FigureInput> = {}): FigureInput => ({
   width: 800, height: 500, panels: panelsForGroups('stacked', groups, { 'stack-g': [0, 99] }), xRange: [0, 5], xTitle: 'Time', showLegend: true, theme: LIGHT_TECHNICAL, ...over,
@@ -250,5 +317,16 @@ describe('figures with lanes', () => {
     expect(tToPx(computeLayout(input), x[2]!) - tToPx(computeLayout(input), x[1]!)).toBeCloseTo(2, 2);
     // Without lanes the output keeps its former layout.
     expect(figureToTikz(figure([{ id: 'x', traces: [trace('a', sine)] }]), { standalone: true, samples: 100 })).toContain('vertical sep=0.35cm');
+  });
+
+  it('writes Z, X, texts and fills of a timing signal to TikZ and to the scene alike', () => {
+    const signal = compileTiming({ segments: [{ t: 0, state: 'z' }, { t: 1, state: 'x' }, { t: 2, state: 'bus', label: 'D_{0}', fill: '5' }], end: 4, low: 0, high: 1, transition: 0, timing: { delay: 0 } });
+    const input = figure([{ id: 'x', traces: [trace('t', signal, { display: 'bus' })] }]);
+    const { items } = buildFigure(input).scene;
+    expect(items.some((i) => i.type === 'poly' && i.fill === '#b9e0ff')).toBe(true);
+    expect(items.some((i) => i.type === 'text' && i.text === 'D_{0}')).toBe(true);
+    const tex = figureToTikz(input, { standalone: true, samples: 100 });
+    expect(tex).toContain('{D\\textsubscript{0}};');
+    expect(tex).toMatch(/B9E0FF/i);
   });
 });

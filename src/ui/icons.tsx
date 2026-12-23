@@ -207,3 +207,12 @@ export function WaveGlyph({ kind, variant = '', size = 28 }: { kind: GeneratorKi
     </svg>
   );
 }
+
+/** Timing lane: a level that rises into a bus cell (same frame as WaveGlyph). */
+export function LaneGlyph({ size = 28 }: { size?: number }) {
+  return (
+    <svg width={size} height={(size * 18) / 28} viewBox="0 0 28 18" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinejoin="round" aria-hidden="true">
+      <path d="M2 14H8L10 4H24L26 9L24 14H10L8 4" />
+    </svg>
+  );
+}
