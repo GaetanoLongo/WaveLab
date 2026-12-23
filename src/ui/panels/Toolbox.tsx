@@ -12,6 +12,7 @@ import { openRectifier } from './RectifierDialog';
 import { openModulation } from './ModulationDialog';
 import { openProtocol } from './ProtocolDialog';
 import { chooseCsvFile } from './CsvImportDialog';
+import { openWaveJson } from './WaveJsonDialog';
 import { LaneGlyph, WaveGlyph } from '../icons';
 
 interface Entry {
@@ -226,6 +227,10 @@ export function Toolbox() {
           <button className="tool" title="Hand-written row of a timing diagram: 0, 1, unknown (X), high impedance (Z) and bus cells with any text" onClick={addTimingLane}>
             <LaneGlyph />
             <span>Timing lane</span>
+          </button>
+          <button className="tool" title="Timing diagram written for WaveDrom, as editable timing lanes" onClick={openWaveJson}>
+            <LaneGlyph />
+            <span>Import WaveJSON…</span>
           </button>
           <button className="tool" title="UART, SPI or I²C frames from text or hex bytes, with the decoded fields labelled" onClick={openProtocol}>
             <WaveGlyph kind="bits" variant="NRZ" />

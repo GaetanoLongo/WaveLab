@@ -285,17 +285,73 @@ stays there until the plateau ends (the next fall through 50 %); not reported if
 - Neighbouring segments with the same state run on without a transition; two bus cells are always separate.
 - **Wave shorthand** (WaveJSON): one character per cycle. `0 1 x z`, `=` or `2` bus cell, `3`–`9` coloured bus
   cell, `.` same again, `p n` clock starting high / low with the edge in mid-cycle, `P N` the same with arrows,
-  `h l H L u d` levels. A `.` after a clock adds a clock cycle. `|` is read as `.` (gap marks are not drawn yet).
-  At most 10 000 cycles.
-- `P`, `N`, `H` and `L` set the *edge arrows* of the lane in this figure, for all its edges of that direction
-  (WaveDrom marks single edges).
+  `h l H L u d` levels. A `.` after a clock adds a clock cycle. `|` goes on like `.` and puts a gap mark in the
+  middle of the cycle. At most 10 000 cycles.
+- `P`, `N`, `H` and `L` put an arrow on the edge that starts their cycle. It belongs to the signal (the segment that
+  starts there; levels only) and is also drawn on an edge from X or a cell and at the very start of the lane, not
+  on an edge from Z. The lane's *Edge arrows* setting marks all edges of one direction in this figure. While
+  it is on, the shorthand shows those edges as `P N H L` too; a typed wave that lacks one of them switches it off and
+  keeps the arrows it has.
+- **Gap marks** are annotations of one lane in one figure: time left out, visual only (the axis is not cut).
 - The shorthand is shown only while every transition lies on the cycle grid (clocks: also in mid-cycle), within
   10⁻⁶ of a cycle. Typing a wave replaces the states; texts, values and own colours stay with the bus
   cells in order, uncertainty (*early*, *late*) with a transition at the same time into the same state.
 - Changing the cycle period stretches a lane that lies on its grid; otherwise the times stay.
 - A dragged transition stays between its neighbours. It snaps like a moved signal, and also to the lane's
   own cycles (when snapping to the grid is on). Without a snap it lands on a round number finer than one pixel.
-- *Early*, *late* and the transition width are saved and checked, but not drawn yet.
+- *Early* and *late* (properties of the transition into a segment): it may happen anywhere from t − early to t + late.
+  That window is drawn hatched, between the earliest and the latest path. It reaches at most to the neighbouring
+  transitions; windows that overlap join, and next to X it is part of the X stretch. An edge arrow stays at t.
+- *Transition time*: duration of every change of state of the signal, centred on its time. Drawn at that width, at
+  least 2 px (cells: 0.3 × the waveform height) and at most 40 % of the shorter neighbouring stretch.
+- Both only change the drawing of the lane and the start and end points of anchors: numeric values, expressions, measurements and
+  snapping use the nominal times with ideal steps.
+
+## Cycle grid
+- `Figure.cycles`: period, time of the first cycle, and texts and numbers above (*head*) and below (*foot*). The
+  dotted lines replace those of the time axis in lanes and are added to the grid of ordinary panels; closer than 4 px
+  they are left out. The time axis stays.
+- *Tick* numbers stand on the cycle lines, *tock* numbers in the cycles; the given number is that of the first cycle.
+  Cycles before the first have no number. *every* n writes the numbers divisible by n. Numbers that would touch
+  are thinned out.
+
+## WaveJSON
+- **Import** reads JSON as WaveDrom's editor accepts it (names without quotes, single quotes, trailing commas,
+  comments); nothing is evaluated. Any error leaves the project unchanged. Cycle 0 is at t = 0.
+- Each lane is a timing signal, levels 0 and 1. `period` multiplies the cycle period. `phase` shifts the lane left by
+  phase / `hscale` cycles: WaveDrom does not widen the phase with `hscale` (measured on the arcs reference image).
+  Otherwise `hscale` is ignored.
+- A named group becomes a shared group (a bracket needs two lanes or more); a group inside a group becomes its own, "Outer · Inner". `{}` is an
+  empty row above the next lane; empty rows at the end are dropped.
+- `_` and `^` in names and cell texts are literal, except in WaveLab markup: braces, a backslash, or one
+  single-character index ("V_a"). `[ ]` in names become `( )`, because brackets delimit names in expressions.
+- **Export** writes the visible timing signals of the figure in cycles of a chosen period. A lane keeps its own
+  period if that is a multiple of half a cycle. Times off the cycles are rounded, to half cycles where the result is a
+  clock, else to whole ones; the dialog gives the largest shift and everything else that is left out.
+- Export → import with the same period gives the same signals for lanes on the grid. Line styles, levels
+  and the start time of the cycle grid are not in the file.
+
+- `node` / `edge`: a connector is an arrow attached to the edges at its two points (cycle starts). A point where
+  the lane has no edge keeps its time. The letters of connected points are not drawn; other lower-case points become
+  texts. `tSU` is read as t with the index SU. In the export the points get new letters, only arrows between two edges
+  on the cycles are written, and `{Δt}` is written as its present value.
+
+## Anchored annotations
+- An end of an annotation can be attached to an edge: signal, direction (rising, falling, any) and number, **counted
+  from the start of the signal** (its first instant; for endless signals its start time, for expressions t = 0; endless ones also
+  backwards). The view does not matter, but an edge inserted before it shifts the anchor to the previous one.
+- Edges are the written transitions of timing signals, the jumps of stepped signals, and otherwise the crossings of
+  the middle of the signal's full range. "Any" also counts transitions to or from X, Z and cells.
+- *Point*: middle = the time of the edge; start / end = those of the uncertainty window, else of the transition time,
+  else of the slope (up to the next corner or peak).
+- The times are stored and updated with every edit. If the edge no longer exists, the end stays at its last time and
+  the dialog says so; it is found again when the edge returns. Deleting the signal detaches the end.
+- An attached arrow end is at half height of its signal, in the panel of that signal; an arrow to a hidden signal is
+  not drawn. Dragging moves only what is not attached.
+- `{Δt}` in the text of an arrow or Δt dimension is the time between its ends (4 digits). After `_` or `^` it is an index.
+- The label of a connector stays between the levels of the lanes around it (moved, or up to 15 % smaller), so that its
+  backing does not cut into their traces. Over a lane that the connector crosses it can still cover an edge.
+- TikZ leaves out the label of a Δt dimension that does not fit between its arrowheads, like the screen.
 
 ## CSV import
 Delimiter: the candidate (`,` `;` tab, space) that gives several columns consistently *and* the most fully

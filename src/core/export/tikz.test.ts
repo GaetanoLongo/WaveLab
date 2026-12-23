@@ -13,6 +13,20 @@ describe('TikZ export', () => {
     expect(texLabel('\\hat{v}')).toBe('$\\hat{v}$');
   });
 
+  it('leaves out the label of a Δt dimension that does not fit between its arrows, and writes {Δt} as a time', () => {
+    const tex = (t1: number) =>
+      figureToTikz(
+        {
+          width: 800, height: 500, xRange: [0, 0.04], xTitle: 'Time', showLegend: false, theme: LIGHT_TECHNICAL,
+          panels: panelsForGroups('stacked', [{ id: 'g', traces: [{ id: 'a', name: 'a', signal: compileGenerator(defaultGenerator('sine')), color: '#0072B2', lineWidth: 1.6, dash: 'solid', unit: 'V', showInLegend: true }] }], {}),
+          annotations: [{ id: 'x', kind: 'dim-t', on: 'a', t0: 0, t1, y0: 0.5, y1: 0.5, text: 'T = {Δt}', color: '#1c2330' }],
+        },
+        { standalone: true, samples: 50 },
+      );
+    expect(tex(0.01)).toMatch(/node\[above, font=\\footnotesize\] \{T = 10 ms/);
+    expect(tex(0.0005)).not.toContain('node[above, font=\\footnotesize]');
+  });
+
   it('writes a groupplot with one panel per stacked signal, ms time axis, coordinates and annotations', () => {
     const tr = (id: string, kind: 'sine' | 'square'): TraceInput => ({
       id, name: id === 'a' ? 'v_{in}' : 'v_{out}', signal: compileGenerator(defaultGenerator(kind)), color: id === 'a' ? '#0072B2' : '#D55E00',

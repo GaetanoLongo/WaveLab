@@ -37,7 +37,7 @@ import { panRange, zoomRange } from '../../core/plot/viewport';
 import { cycleStarts, snapPoints, type PointOptions, type SnapPoint } from '../../core/snap/points';
 import { computeSnap, gridPoints, type SnapSettings } from '../../core/snap/snap';
 import { formatSI } from '../../core/units/si';
-import type { Annotation } from '../../core/model/project';
+import type { Annotation, FigureCycles } from '../../core/model/project';
 import { annotationAt, resolveAnnotations } from '../../core/plot/annotations';
 import { laneLevels, onWritten } from '../../core/plot/lanes';
 import { spanAt, transitionLabel, transitions } from '../../core/signals/timing';
@@ -93,6 +93,8 @@ export interface PlotViewProps {
   title?: FigureTitle;
   /** Double-click on an axis area: 'x' or a panel id (instead of fit-all). */
   onAxisDoubleClick?(axis: string): void;
+  /** Clock cycles over the time axis. */
+  cycles?: FigureCycles;
   /** Annotations of the figure, the selected one, and the placement tool (if any). */
   annotations?: Annotation[];
   selectedAnnotation?: string | null;
@@ -184,9 +186,10 @@ export function PlotView(props: PlotViewProps) {
         axes: props.axes,
         title: props.title,
         annotations: annList,
+        cycles: props.cycles,
         selectedAnnotation: props.selectedAnnotation,
       }),
-    [size, panels, props.xRange, props.theme, props.showLegend, props.cursors, props.axes, props.title, annList, props.selectedAnnotation],
+    [size, panels, props.xRange, props.theme, props.showLegend, props.cursors, props.axes, props.title, props.cycles, annList, props.selectedAnnotation],
   );
   const resolvedAnns = useMemo(
     () => resolveAnnotations(props.annotations, layout, (id) => props.traces.find((t) => t.id === id)?.unit),
@@ -449,7 +452,10 @@ export function PlotView(props: PlotViewProps) {
       const dt = pxToT(layout, x) - pxToT(layout, drag.startX);
       const dv = pxToY(panel, y) - pxToY(panel, drag.startY);
       const o = drag.orig;
-      props.onAnnotationChange?.(drag.id, { t0: o.t0 + dt, t1: o.t1 + dt, y0: o.y0 + dv, y1: o.y1 + dv }, drag.key);
+      // An attached end stays at its edge; an arrow is then also held at the height of that signal.
+      const held = (ref: unknown, t: Partial<Annotation>, v: Partial<Annotation>) => (ref ? (o.kind === 'arrow' ? {} : v) : { ...t, ...v });
+      const single = o.kind === 'text' || o.kind === 'dim-y' ? o.a0 : o.a1;
+      props.onAnnotationChange?.(drag.id, { ...held(o.a0, { t0: o.t0 + dt }, { y0: o.y0 + dv }), ...held(single, { t1: o.t1 + dt }, { y1: o.y1 + dv }) }, drag.key);
       return;
     }
     if (drag.kind === 'cursor') {

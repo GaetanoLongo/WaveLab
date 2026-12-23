@@ -6,6 +6,40 @@
 /** Perpendicular distance (px) between hatch lines. */
 export const HATCH_SPACING = 5;
 
+/** Part of a polyline between x = lo and x = hi. */
+export function clipPolyline(p: readonly number[], lo: number, hi: number): number[][] {
+  const out: number[][] = [];
+  let line: number[] = [];
+  for (let i = 0; i + 3 < p.length; i += 2) {
+    const [ax, ay, bx, by] = [p[i]!, p[i + 1]!, p[i + 2]!, p[i + 3]!];
+    if (Math.max(ax, bx) < lo || Math.min(ax, bx) > hi) continue;
+    const at = (x: number) => [x, ay + ((by - ay) * (x - ax)) / (bx - ax)];
+    const cut = (x: number, y: number) => (x < lo ? at(lo) : x > hi ? at(hi) : [x, y]);
+    const [a, b] = [cut(ax, ay), cut(bx, by)];
+    if (line.length && line[line.length - 2] === a[0] && line[line.length - 1] === a[1]) line.push(...b);
+    else {
+      line = [...a, ...b];
+      out.push(line);
+    }
+  }
+  return out;
+}
+
+/** Part of a convex polygon between x = lo and x = hi. */
+export function clipConvex(p: readonly number[], lo: number, hi: number): number[] {
+  const half = (q: readonly number[], x0: number, sign: 1 | -1) => {
+    const out: number[] = [];
+    for (let i = 0; i < q.length; i += 2) {
+      const [ax, ay, bx, by] = [q[i]!, q[i + 1]!, q[(i + 2) % q.length]!, q[(i + 3) % q.length]!];
+      const [a, b] = [sign * (ax - x0) >= 0, sign * (bx - x0) >= 0];
+      if (a) out.push(ax, ay);
+      if (a !== b) out.push(x0, ay + ((by - ay) * (x0 - ax)) / (bx - ax));
+    }
+    return out;
+  };
+  return half(half(p, lo, 1), hi, -1);
+}
+
 /**
  * 45° segments ("/" on screen) inside a convex polygon given as flat [x0, y0, x1, y1, ...] pixels.
  * The lines sit on x + y = k·spacing·√2 whatever the polygon, so neighbouring cells line up.

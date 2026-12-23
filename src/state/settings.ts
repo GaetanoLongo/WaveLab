@@ -1,5 +1,5 @@
 /**
- * Application preferences (not part of the project document): snap settings.
+ * Application preferences (not part of the project document): snap settings, cycle period of WaveJSON imports.
  * Persisted per browser in localStorage when available.
  */
 
@@ -8,6 +8,9 @@ import { createStore } from 'zustand/vanilla';
 import { DEFAULT_SNAP, type SnapSettings } from '../core/snap/snap';
 
 const KEY = 'wavelab.snap.v1';
+const CYCLE_KEY = 'wavelab.cycle.v1';
+/** Cycle period (s) offered for a WaveJSON import until another one was used. */
+const DEFAULT_CYCLE = 1e-6;
 
 function load(): SnapSettings {
   try {
@@ -19,9 +22,34 @@ function load(): SnapSettings {
   return { ...DEFAULT_SNAP };
 }
 
-export const settings = createStore<{ snap: SnapSettings }>(() => ({ snap: load() }));
+function loadCycle(): number {
+  try {
+    const v = Number(localStorage.getItem(CYCLE_KEY));
+    if (v > 0 && Number.isFinite(v)) return v;
+  } catch {
+    /* storage unavailable: use the default */
+  }
+  return DEFAULT_CYCLE;
+}
 
-export function useSettings<T>(sel: (s: { snap: SnapSettings }) => T): T {
+export interface Settings {
+  snap: SnapSettings;
+  /** Cycle period (s) of the last WaveJSON import. */
+  cyclePeriod: number;
+}
+
+export const settings = createStore<Settings>(() => ({ snap: load(), cyclePeriod: loadCycle() }));
+
+export function updateCyclePeriod(cyclePeriod: number) {
+  settings.setState({ cyclePeriod });
+  try {
+    localStorage.setItem(CYCLE_KEY, String(cyclePeriod));
+  } catch {
+    /* ignore */
+  }
+}
+
+export function useSettings<T>(sel: (s: Settings) => T): T {
   return useStore(settings, sel);
 }
 

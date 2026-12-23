@@ -43,7 +43,24 @@ export function segmentMenuItems(s: TimingSignalDef, segment: number, editText: 
   for (const [state, label] of [['0', 'Set to 0'], ['1', 'Set to 1'], ['x', 'Set to X (unknown)'], ['z', 'Set to Z (high impedance)'], ['bus', 'Set to bus cell']] as const) {
     if (state !== now) items.push({ label, disabled: s.locked, onClick: () => actions.setSegmentState(s.id, segment, state) });
   }
+  if (now === '0' || now === '1') {
+    const on = !!s.segments[segment]!.arrow;
+    items.push({ label: on ? 'Remove the edge arrow' : 'Arrow on the starting edge', disabled: s.locked, onClick: () => actions.setSegmentArrow(s.id, segment, !on) });
+  }
   items.push('separator');
+  return items;
+}
+
+/** Entries that attach an annotation to edges of signals, or free it. */
+export function attachItems(id: string): MenuItem[] {
+  const st = editor.getState();
+  const a = activeFigure(st.project).annotations?.find((x) => x.id === id);
+  if (!a || a.kind === 'gap') return [];
+  const [x0, x1] = st.view.xRange;
+  const items: MenuItem[] = [];
+  const two = a.kind === 'arrow' || a.kind === 'dim-t';
+  if (!a.a0 || (two && !a.a1)) items.push({ label: two ? 'Attach to nearest edges' : 'Attach to nearest edge', title: 'It then moves with the edges', onClick: () => actions.attachAnnotation(id, (x1 - x0) / 50) });
+  if (a.a0 || a.a1) items.push({ label: 'Detach from the edges', onClick: () => actions.updateAnnotation(id, { a0: undefined, a1: undefined }) });
   return items;
 }
 

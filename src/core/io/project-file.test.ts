@@ -245,7 +245,7 @@ describe('timing lanes in the file', () => {
 
   it('save → open keeps every lane field', () => {
     const lanes = {
-      a: { display: 'logic', threshold: 2.5, arrows: 'rise' },
+      a: { display: 'logic', threshold: 2.5, arrows: 'rise', space: 2 },
       b: { display: 'bus', busFormat: 'hex' },
       c: { display: 'analog' },
     };
@@ -266,10 +266,64 @@ describe('timing lanes in the file', () => {
       [{ display: 'bus', busFormat: 'octal' }, 'busFormat'],
       [{ display: 'logic', threshold: 'x' }, 'threshold'],
       [{ display: 'logic', arrows: 'both' }, 'arrows'],
+      [{ display: 'logic', space: 0.5 }, 'space'],
+      [{ display: 'logic', space: 1e9 }, 'space'],
     ] as const) {
       expect(() => parseProjectFile(withLanes({ a: lane }))).toThrow(new RegExp(`lanes\\.a\\.${field}`));
     }
     expect(() => parseProjectFile(withLanes([]))).toThrow(ProjectFileError);
+  });
+});
+
+describe('cycle grid and gap marks in the file', () => {
+  const withFigure = (patch: Record<string, unknown>) => {
+    const f = JSON.parse(serializeProject(sample()));
+    Object.assign(f.project.figures[0], patch);
+    return parseProjectFile(JSON.stringify(f)).project;
+  };
+  const CYCLES = { period: 1e-6, origin: -2e-6, head: { text: 'T_{0}', tick: 0, every: 5 }, foot: { tock: -3 } };
+
+  it('save → open keeps every field', () => {
+    const p = withFigure({ cycles: CYCLES });
+    expect(p.figures[0]!.cycles).toEqual(CYCLES);
+    expect(parseProjectFile(serializeProject(p)).project).toEqual(p);
+    const on = sample().signals[0]!.id;
+    const gap = { id: 'n', kind: 'gap', on, t0: 1, t1: 1, y0: 0, y1: 0, text: '', color: '#1c2330' };
+    const g = withFigure({ annotations: [gap, { ...gap, id: 'm', on: 'gone' }] });
+    expect(g.figures[0]!.annotations).toEqual([gap]);
+    expect(parseProjectFile(serializeProject(g)).project).toEqual(g);
+  });
+
+  it('refuses invalid values with the path in the message', () => {
+    for (const [c, msg] of [
+      [3, /cycles/], [{ ...CYCLES, period: 0 }, /cycles\.period/], [{ period: 1 }, /cycles\.origin/], [{ ...CYCLES, head: 1 }, /cycles\.head/],
+      [{ ...CYCLES, head: { tick: 0.5 } }, /head\.tick/], [{ ...CYCLES, foot: { every: 0 } }, /foot\.every/], [{ ...CYCLES, foot: { text: 1 } }, /foot\.text/],
+    ] as const) expect(() => withFigure({ cycles: c }), JSON.stringify(c)).toThrow(msg);
+  });
+});
+
+describe('anchored annotations in the file', () => {
+  const on = sample().signals[0]!.id;
+  const A = { id: 'n', kind: 'arrow', on, t0: 1, t1: 2, y0: 0, y1: 0, text: 't = {Δt}', color: '#1c2330', a0: { signal: on, dir: 'rise', index: 3, at: 'end' }, a1: { signal: on, dir: 'any', index: null }, shape: '-~', heads: 'both' };
+  const read = (a: Record<string, unknown>) => {
+    const f = JSON.parse(serializeProject(sample()));
+    f.project.figures[0].annotations = [a];
+    return parseProjectFile(JSON.stringify(f)).project;
+  };
+
+  it('save → open keeps every field; an end on a missing signal becomes free', () => {
+    const p = read(A);
+    expect(p.figures[0]!.annotations).toEqual([A]);
+    expect(parseProjectFile(serializeProject(p)).project).toEqual(p);
+    const { a1: _gone, ...rest } = A;
+    expect(read({ ...A, a1: { ...A.a1, signal: 'gone' } }).figures[0]!.annotations).toEqual([rest]);
+  });
+
+  it('refuses invalid values with the path in the message', () => {
+    for (const [patch, msg] of [
+      [{ a0: 3 }, /a0/], [{ a0: { ...A.a0, dir: 'up' } }, /a0\.dir/], [{ a0: { ...A.a0, index: 0.5 } }, /a0\.index/], [{ a1: { ...A.a0, at: 'x' } }, /a1\.at/],
+      [{ shape: '~~' }, /shape/], [{ heads: 1 }, /heads/],
+    ] as const) expect(() => read({ ...A, ...patch }), JSON.stringify(patch)).toThrow(msg);
   });
 });
 
@@ -280,7 +334,7 @@ describe('timing signals in the file', () => {
     kind: 'timing', timing: { delay: 1e-6 },
     segments: [
       { t: 0, state: '0' }, { t: 1e-6, state: 'z' }, { t: 2e-6, state: 'x', early: 1e-8, late: 0 },
-      { t: 3e-6, state: 'bus', label: 'D_{0}', value: 171, fill: '4' }, { t: 4e-6, state: 'bus', fill: '#a1B2c3' }, { t: 5e-6, state: '1' },
+      { t: 3e-6, state: 'bus', label: 'D_{0}', value: 171, fill: '4' }, { t: 4e-6, state: 'bus', fill: '#a1B2c3' }, { t: 5e-6, state: '1', arrow: true },
     ],
     end: 6e-6, low: 0, high: 3.3, transition: 2e-9, grid: { period: 1e-6, origin: 0 },
   };
@@ -325,6 +379,7 @@ describe('timing signals in the file', () => {
       [seg({ value: 'x' }), /segments\[0\]\.value/],
       [seg({ fill: '2' }), /segments\[0\]\.fill/],
       [seg({ fill: 'red' }), /segments\[0\]\.fill/],
+      [seg({ arrow: 'up' }), /segments\[0\]\.arrow/],
       [seg({ early: -1 }), /segments\[0\]\.early/],
       [seg({ late: 'x' }), /segments\[0\]\.late/],
       [{ end: 5e-6 }, /end must be after/],

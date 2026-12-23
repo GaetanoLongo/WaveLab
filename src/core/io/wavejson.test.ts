@@ -27,13 +27,14 @@ describe('wave shorthand → segments', () => {
 
   it('reads h l H L u d as levels and takes arrows from P N H L', () => {
     expect(brief(parse('hlHLud'))).toBe('1@0 0@1 1@2 0@3 1@4 0@5');
-    expect(parse('hlud').arrows).toBeUndefined();
-    expect([parse('P.').arrows, parse('N.').arrows, parse('lH').arrows, parse('hL').arrows]).toEqual(['rise', 'fall', 'rise', 'fall']);
+    const arrows = (w: string) => parse(w).segments.filter((s) => s.arrow).map((s) => `${s.state}@${Number((s.t * 1e6).toPrecision(9))}`).join(' ');
+    expect(arrows('hlud')).toBe('');
+    expect([arrows('P.p'), arrows('N.'), arrows('lHlh'), arrows('hL')]).toEqual(['1@0 1@1', '0@0 0@1', '1@1', '0@1']);
   });
 
   it('joins equal levels but keeps equal cells apart; "|" extends and is reported', () => {
     expect(brief(parse('00xx=='))).toBe('0@0 x@2 bus@4 bus@5');
-    expect(parse('1|.0')).toMatchObject({ gaps: true, end: 4e-6 });
+    expect(parse('1|.0')).toMatchObject({ gaps: [1], end: 4e-6 });
   });
 
   it('has exact cycle times and honours the origin', () => {
@@ -59,9 +60,16 @@ describe('segments → wave shorthand', () => {
     expect(back('pppp0011')).toBe('p...0.1.');
     expect(back('1p.n.10')).toBe('1p.n.10');
     expect(back('P..', 'rise')).toBe('P..');
-    expect(back('P..', 'fall')).toBe('p..');
-    expect(back('N0', 'fall')).toBe('N0');
+    expect(back('p..', 'fall')).toBe('p..');
+    expect(back('N0', 'fall')).toBe('NL');
     expect(back('=2.9')).toBe('==.9');
+    // The lane's own setting is written the same way as the arrows of single edges.
+    expect(back('p.0h', 'rise')).toBe('P.0H');
+    expect(back('lHl.h1L')).toBe('0H0.1.L');
+    expect(back('Pp.P')).toBe('Pp.P');
+    // No edge where a level runs into a clock: its case follows the next cycle.
+    expect([back('0n'), back('1P.'), back('0N.0'), back('1p.0')]).toEqual(['0n', '1P.', '0N.0', '1p.0']);
+    expect(formatWave(parse('p.1..0'), US, undefined, [1, 4, 5])?.wave).toBe('p|1.|0');
   });
 
   it('gives up off the grid', () => {
@@ -82,7 +90,7 @@ describe('segments → wave shorthand', () => {
       if (typeof x !== 'object' || x === null || !('wave' in x)) return;
       const lane = x as { wave: string; data?: string[] };
       const w = parse(lane.wave, lane.data ?? []);
-      const f = formatWave(w, US, w.arrows)!;
+      const f = formatWave(w, US, undefined, w.gaps)!;
       expect(parse(f.wave, f.labels).segments).toEqual(w.segments);
       n++;
     };
@@ -135,7 +143,7 @@ describe('shorthand fuzz', () => {
       const labels = Array.from({ length: rnd(8) }, () => LABELS[rnd(LABELS.length)]!);
       const w = parse(wave, splitData(joinData(labels)), grid);
       w.segments.forEach((g, i) => expect((w.segments[i + 1]?.t ?? w.end) > g.t).toBe(true));
-      const f = formatWave(w, grid, w.arrows);
+      const f = formatWave(w, grid, undefined, w.gaps);
       expect(f, wave).not.toBeNull();
       expect(f!.wave).toHaveLength(wave.length);
       const again = parse(f!.wave, splitData(joinData(f!.labels)), grid);

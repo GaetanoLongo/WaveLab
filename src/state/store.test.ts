@@ -598,11 +598,37 @@ describe('timing signals', () => {
     expect(wave(a)).toEqual({ wave: '0=.3', labels: ['D_{0}', 'D_{1}'] });
     actions.setWave(a, '0=3=');
     expect(wave(a)!.labels).toEqual(['D_{0}', 'D_{1}', '']);
-    actions.setWave(a, 'P...');
-    expect(lane(a)?.arrows).toBe('rise');
-    expect(wave(a)!.wave).toBe('P...');
+    actions.setWave(a, 'P..p');
+    const heads = () => t(a).segments.filter((s) => s.arrow).length;
+    expect([heads(), lane(a)?.arrows]).toEqual([3, undefined]);
+    expect(wave(a)!.wave).toBe('P..p');
     actions.setWave(a, 'p...');
-    expect(lane(a)?.arrows).toBeUndefined();
+    expect(heads()).toBe(0);
+  });
+
+  it('keeps the arrows of all edges while the typed wave has them, else takes the typed ones', () => {
+    const a = make('p...');
+    const typed = () => formatWave(t(a), timingGrid(t(a)), lane(a)?.arrows)!.wave;
+    actions.setLane(a, { arrows: 'rise' });
+    expect(typed()).toBe('P...');
+    actions.setWave(a, 'P...0');
+    expect([typed(), lane(a)?.arrows, t(a).segments.some((s) => s.arrow)]).toEqual(['P...0', 'rise', false]);
+    actions.setWave(a, 'P..p0');
+    expect([typed(), lane(a)?.arrows, t(a).segments.filter((s) => s.arrow).length]).toEqual(['P..p0', undefined, 3]);
+  });
+
+  it('"|" sets the gap marks of the lane; they follow the cycle period and go with the signal', () => {
+    const a = make('0');
+    const gaps = () => (st().project.figures[0]!.annotations ?? []).filter((x) => x.kind === 'gap').map((x) => Number((x.t0 * 1e6).toPrecision(9)));
+    actions.setWave(a, '01.|.0|');
+    expect(gaps()).toEqual([3.5, 6.5]);
+    actions.updateAnnotation(st().project.figures[0]!.annotations![0]!.id, { t0: 3.2e-6, t1: 3.2e-6 });
+    actions.setWave(a, '01||.0.');
+    expect(gaps().sort()).toEqual([2.5, 3.2]);
+    actions.setCyclePeriod(a, 2e-6);
+    expect(gaps().sort()).toEqual([5, 6.4]);
+    actions.deleteSignal(a);
+    expect(gaps()).toEqual([]);
   });
 
   it('refuses a wave it cannot read and leaves the signal alone', () => {

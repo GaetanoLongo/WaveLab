@@ -63,7 +63,8 @@ function item(it: SceneItem, idPrefix: string): string {
       ];
       if (it.opacity !== undefined) a.push(`stroke-opacity="${it.opacity}"`);
       const d = it.dash ? dashArray(it.dash, it.width) : null;
-      if (d) a.push(`stroke-dasharray="${d}"`);
+      // Dots are round caps of (almost) nothing.
+      if (d) a.push(`stroke-dasharray="${d}"${it.dash === 'dotted' ? ' stroke-linecap="round"' : ''}`);
       return `<line ${a.join(' ')}/>`;
     }
     case 'path': {

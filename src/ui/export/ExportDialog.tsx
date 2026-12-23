@@ -3,11 +3,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { THEMES } from '../../core/plot/layout';
+import { plainText } from '../../core/plot/mathtext';
 import { sceneToSvg } from '../../core/plot/svg';
 import { actions, useActiveFigure, useEditor } from '../../state/store';
 import { NumberField } from '../fields/NumberField';
 import { safeFileName } from '../fileio';
-import { buildExportScene, copyExport, DEFAULT_EXPORT, pageSizePt, runExport, type ExportFormat, type ExportOptions, type PageSize } from './exporters';
+import { defaultExportCycle } from '../../state/waveJson';
+import { buildExportScene, copyExport, DEFAULT_EXPORT, formatLabel, pageSizePt, runExport, waveJsonExport, type ExportFormat, type ExportOptions, type PageSize } from './exporters';
 
 export const useExportDialog = create<{ open: boolean }>(() => ({ open: false }));
 export const openExportDialog = () => useExportDialog.setState({ open: true });
@@ -18,7 +20,8 @@ const KEY = 'wavelab.export.v1';
 function loadOptions(): Omit<ExportOptions, 'fileName'> {
   try {
     const raw = localStorage.getItem(KEY);
-    if (raw) return { ...DEFAULT_EXPORT, ...(JSON.parse(raw) as Partial<ExportOptions>) };
+    // The cycle belongs to the figure, so it is not kept from the last export.
+    if (raw) return { ...DEFAULT_EXPORT, ...(JSON.parse(raw) as Partial<ExportOptions>), waveCycle: undefined };
   } catch {
     /* defaults */
   }
@@ -73,6 +76,9 @@ function Dialog() {
     // project/view are dependencies because buildExportScene reads them from the store.
   }, [o.width, o.height, o.transparent, o.includeCursors, o.content, project, view]);
 
+  const cycle = o.waveCycle ?? defaultExportCycle(project.signals, fig);
+  const wave = useMemo(() => (o.format === 'wavejson' ? waveJsonExport({ waveCycle: cycle }) : null), [o.format, cycle, project, fig]);
+
   const [copied, setCopied] = useState<string | null>(null);
   const doExport = async () => {
     setBusy(true);
@@ -101,9 +107,11 @@ function Dialog() {
         </header>
         <div className="export-body">
           <div className={`preview${o.transparent ? ' checker' : ''}`}>
-            <img src={preview} alt="Export preview" />
+            {wave ? <pre aria-label="WaveJSON text">{wave.text}</pre> : <img src={preview} alt="Export preview" />}
             <span className="preview-size">
-              {o.format === 'png'
+              {wave
+                ? `${wave.text.length.toLocaleString('en')} characters`
+                : o.format === 'png'
                 ? `${Math.round(o.width * o.scale)} × ${Math.round(o.height * o.scale)} px`
                 : o.format === 'pdf'
                   ? `page ${ptToMm(pw)} × ${ptToMm(ph)} mm`
@@ -114,7 +122,7 @@ function Dialog() {
           </div>
           <div className="options">
             <div className="seg fmt" role="group" aria-label="Format">
-              {(['png', 'svg', 'pdf', 'csv', 'tex'] as ExportFormat[]).map((f) => (
+              {(['png', 'svg', 'pdf', 'csv', 'tex', 'wavejson'] as ExportFormat[]).map((f) => (
                 <button
                   key={f}
                   className={o.format === f ? 'on' : ''}
@@ -123,7 +131,7 @@ function Dialog() {
                     setCopied(null);
                   }}
                 >
-                  {f === 'tex' ? 'TikZ' : f.toUpperCase()}
+                  {formatLabel(f)}
                 </button>
               ))}
             </div>
@@ -132,10 +140,25 @@ function Dialog() {
               {o.format === 'svg' && 'True vector with editable text and paths. Text uses the Inter font if installed, otherwise a system sans-serif.'}
               {o.format === 'pdf' && 'Vector PDF with the Inter font embedded (Greek letters and symbols included).'}
               {o.format === 'csv' && 'Numerical samples of the visible signals over the visible time range (one column per signal).'}
+              {wave && 'Text of the timing lanes for WaveDrom. Current figure only; it has cycles instead of times, and no line styles.'}
               {o.format === 'tex' &&
                 'LaTeX source (pgfplots): axes, labels and annotations are typeset by LaTeX in your document’s font. Current figure only.'}
             </p>
 
+            {wave && (
+              <>
+                <h3>WaveJSON</h3>
+                <NumberField label="Cycle period" title="Duration of one wave character" unit="s" positive value={cycle} onCommit={(v) => set({ waveCycle: v })} />
+                {wave.notes.map((n) => (
+                  <p key={n} className="warn">
+                    {n}
+                  </p>
+                ))}
+                {wave.skipped.length > 0 && <p className="warn">Left out, because only timing lanes can be written: {wave.skipped.map(plainText).join(', ')}.</p>}
+              </>
+            )}
+
+            {!wave && <>
             <h3>Figure</h3>
             {project.figures.length > 1 && (
               <div className="field">
@@ -185,6 +208,7 @@ function Dialog() {
             </div>
             <NumberField label="Width" unit="px" plain min={200} max={8000} value={o.width} onCommit={(v) => set({ width: Math.round(v) })} />
             <NumberField label="Height" unit="px" plain min={150} max={8000} value={o.height} onCommit={(v) => set({ height: Math.round(v) })} />
+            </>}
 
             {o.format === 'tex' && (
               <>
@@ -287,7 +311,7 @@ function Dialog() {
             Copy {o.format === 'pdf' ? 'as PNG' : ''}
           </button>
           <button className="primary" onClick={doExport} disabled={busy || !fileName.trim()}>
-            {busy ? 'Exporting…' : `Export ${o.format.toUpperCase()}`}
+            {busy ? 'Exporting…' : `Export ${o.format === 'tex' ? 'TEX' : formatLabel(o.format)}`}
           </button>
         </footer>
       </div>

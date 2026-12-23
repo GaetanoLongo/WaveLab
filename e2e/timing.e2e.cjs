@@ -139,7 +139,15 @@ function pdfTexts(buf) {
   await fc.setFiles(file);
   await p.waitForFunction(() => document.querySelectorAll('.signal-list .row').length === 2);
   const strip = (s) => s.replace(/p[a-zA-Z0-9]+-clip/g, 'clip').replace(/<path[^>]*opacity="0.18"[^>]*>(<\/path>)?/g, '');
-  assert(strip(await p.locator('.plot-svg').innerHTML()) === strip(shown), 'the reopened project looks the same');
+  // The plot may be drawn once more after the list is filled (its size settles).
+  const looksLike = async (html) => {
+    for (let i = 0; i < 20; i++) {
+      if (strip(await p.locator('.plot-svg').innerHTML()) === strip(html)) return true;
+      await p.waitForTimeout(100);
+    }
+    return false;
+  };
+  assert(await looksLike(shown), 'the reopened project looks the same');
 
   // Back to an ordinary trace
   await menu('TX', 'Show as analog');
@@ -210,11 +218,114 @@ function pdfTexts(buf) {
   const [fc2] = await Promise.all([p.waitForEvent('filechooser'), p.click('button[aria-label^="Open project"]')]);
   await fc2.setFiles(tf);
   await p.waitForFunction(() => document.querySelectorAll('.signal-list .row').length === 1);
-  assert(strip(await p.locator('.plot-svg').innerHTML()) === strip(drawn), 'the reopened timing signal looks the same');
+  assert(await looksLike(drawn), 'the reopened timing signal looks the same');
   await menu('DATA', 'Show as analog');
   assert((await cells()) === 0 && (await frames()) === 1, 'a timing signal can be shown as an ordinary trace');
   await menu('DATA', 'Show as timing lane');
   assert((await cells()) === 2, 'and back');
+
+  // WaveJSON: import, cycle grid, gaps, single arrows, export
+  const wj = (n) => fs.readFileSync(path.join(__dirname, '../docs/design/timing/wavejson', n + '.json'), 'utf8');
+  const J = '.wavejson-dialog';
+  await p.click('button[aria-label="New project"]');
+  await p.click('.tool:has-text("Import WaveJSON")');
+  await p.fill(`${J} textarea`, '{signal: [{name: "a", wave: "0?"}');
+  assert(/not valid JSON/.test(await p.locator(`${J} .warn`).innerText()) && await p.locator(`${J} button.primary`).isDisabled(), 'broken WaveJSON is refused while typing');
+  await p.fill(`${J} textarea`, '{signal: [{name: "ok", wave: "01"}, {name: "a", wave: "0?"}]}');
+  await p.click(`${J} button.primary`);
+  assert(/“a”: “\?”/.test(await p.locator(`${J} .warn`).innerText()) && (await p.locator('.signal-list .row').count()) === 0, 'a bad lane is named and nothing is imported');
+  await p.fill(`${J} textarea`, wj('sram'));
+  const per = p.locator(`${J} .field`, { hasText: 'Cycle period' }).locator('input');
+  await per.fill('10n'); await per.press('Enter');
+  await p.click(`${J} button.primary`);
+  await p.waitForFunction(() => document.querySelectorAll('.signal-list .row').length === 6);
+  t = await svgText();
+  assert(['SRAM read', 'Master', 'Slave', 'A0', 'D0', 'CLK'].every((x) => t.includes(x)) && t.some((x) => x.includes('ns')), 'WaveJSON import: lanes, groups, caption and the chosen cycle period');
+  const at = (s) => p.locator('.plot-svg text').evaluateAll((els, q) => els.filter((e) => e.textContent === q).map((e) => +e.getAttribute('x')), s);
+  const threes = await at('3');
+  assert(threes.length === 2 && Math.abs(threes[0] - threes[1]) > 10 && (await p.locator('.plot-svg [stroke-dasharray]').count()) >= 9, 'cycle numbers on the lines above and in the cycles below, dotted lines');
+  const json = (await exportAs('WaveJSON', 'sram.json')).toString();
+  assert(JSON.stringify(JSON.parse(json)) === JSON.stringify(JSON.parse(wj('sram'))), 'the exported WaveJSON is the imported one');
+  await p.click('.tool:has-text("Import WaveJSON")');
+  assert((await per.inputValue()) === '10 ns' && (await p.locator(`${J} select`).inputValue()) === '', 'the cycle period is remembered; a filled figure is not the default target');
+  await p.fill(`${J} textarea`, wj('spi'));
+  await p.click(`${J} button.primary`);
+  await row('SCK').click();
+  assert((await prop('Wave').inputValue()) === '0.10101010|10..', 'a gap mark shows in the wave');
+  const marks = () => p.locator('.plot-svg polygon[fill="#ffffff"]').count();
+  const m0 = await marks();
+  await type('Wave', '0.10101010.H0..');
+  assert((await marks()) === m0 - 1, 'and goes when it is taken out');
+  assert((await p.locator('.plot-svg polygon').evaluateAll((els) => els.filter((e) => e.points.length === 3).length)) === 1, 'H puts one arrow on one edge');
+  await type('Space above', '2');
+  await p.click('button[aria-label^="Figure settings"]');
+  await p.locator('.settings-dialog label.check', { hasText: 'Show a cycle grid' }).click();
+  assert((await p.locator('.plot-svg [stroke-dasharray]').count()) === 0, 'the cycle grid can be switched off');
+  await p.keyboard.press('Escape'); await p.keyboard.press('Control+z');
+  await p.screenshot({ path: path.join(out, 'timing-wavejson.png') });
+  const [dw] = await Promise.all([p.waitForEvent('download'), p.keyboard.press('Control+s')]);
+  const wf = path.join(out, 'timing-wavejson.wlab'); await dw.saveAs(wf);
+  const seen = await p.locator('.plot-svg').innerHTML();
+  await p.click('button[aria-label="New project"]');
+  const [fc3] = await Promise.all([p.waitForEvent('filechooser'), p.click('button[aria-label^="Open project"]')]);
+  await fc3.setFiles(wf);
+  await row('SCK').waitFor();
+  assert(await looksLike(seen), 'gaps, arrows, empty rows and cycle grid are saved');
+
+  // Annotations attached to edges
+  const texts2 = async (s) => (await svgText()).filter((x) => x.includes(s));
+  await p.click('button[aria-label="New project"]');
+  await p.click('.tool:has-text("Import WaveJSON")');
+  await p.fill(`${J} textarea`, wj('arcs'));
+  await per.fill('10n'); await per.press('Enter');
+  await p.click(`${J} button.primary`);
+  await row('Q').waitFor();
+  assert((await texts2('SU')).length === 1 && (await texts2('PD')).length === 1, 'connectors of a WaveJSON file are drawn with their texts');
+  await p.click('button[aria-label="Annotations"]'); await p.click('.annotate-menu button:has-text("Edit annotations")');
+  const items = p.locator('.annotations-dialog .ann-item');
+  const val = (i, l) => items.nth(i).locator('.field', { has: p.locator(`label:text-is("${l}")`) }).locator('input, select');
+  assert((await val(0, 'From edge of').inputValue()) !== '' && (await val(0, 't').count()) === 0, 'the dialog shows the edge an end is attached to');
+  await items.nth(0).locator('button:has-text("Insert Δt")').click();
+  assert((await texts2('10 ns')).length === 1, '{Δt} shows the time between the edges');
+  await items.nth(0).locator('.field', { has: p.locator('label:text-is("No.")') }).nth(1).locator('input').fill('9');
+  await p.keyboard.press('Enter');
+  assert(/no such edge/.test(await items.nth(0).innerText()), 'an edge that does not exist is reported');
+  await p.keyboard.press('Control+z');
+  await p.click('.annotations-dialog button:has-text("Done")');
+  await p.keyboard.press('Control+z');
+  await row('D').click();
+  await type('Wave', 'x.=.x..');
+  await p.click('button[aria-label="Annotations"]'); await p.click('.annotate-menu button:has-text("Edit annotations")');
+  assert(/At 40 ns/.test(await items.nth(1).innerText()), 'moving an edge moves the end attached to it');
+  await val(1, 'To edge of').selectOption('');
+  assert((await val(1, 'Head t').inputValue()) === '40 ns', 'a detached end stays where it was and can be typed');
+  await p.screenshot({ path: path.join(out, 'timing-anchors.png') });
+  await p.click('.annotations-dialog button:has-text("Done")');
+
+  // Uncertainty window and transition time
+  await p.click('button[aria-label="New project"]');
+  await p.click('.tool:has-text("Import WaveJSON")');
+  await p.fill(`${J} textarea`, '{signal: [{name: "CLK", wave: "p....", node: ".a"}, {name: "Q", wave: "0.1..", node: "..b"}, {name: "BUS", wave: "=.=..", data: "A B"}], edge: ["a~>b tPD"]}');
+  await per.fill('10n'); await per.press('Enter');
+  await p.click(`${J} button.primary`);
+  await row('Q').click();
+  const hatched = () => p.locator('.plot-svg path[stroke-opacity="0.7"]').count();
+  assert((await hatched()) === 0, 'no hatching without a window');
+  const openRow = async () => { const b = p.locator('button[aria-label="Details of segment 2"]'); if ((await b.getAttribute('aria-expanded')) !== 'true') await b.click(); };
+  const more = (l) => p.locator('tr.details .field', { has: p.locator(`label:text-is("${l}")`) }).locator('input').last();
+  await openRow();
+  await more('Early').fill('4n'); await p.keyboard.press('Enter');
+  await more('Late').fill('5n'); await p.keyboard.press('Enter');
+  assert((await hatched()) === 1, 'early and late hatch the window of the transition');
+  await type('Transition time', '2n');
+  await row('BUS').click();
+  await openRow();
+  await more('Late').fill('8n'); await p.keyboard.press('Enter');
+  await type('Transition time', '2n');
+  assert((await hatched()) === 2, 'also between two bus cells');
+  await p.screenshot({ path: path.join(out, 'timing-window.png') });
+  for (const f of ['PNG', 'SVG', 'PDF', 'TikZ']) fs.writeFileSync(path.join(out, 'window.' + (f === 'TikZ' ? 'tex' : f.toLowerCase())), await exportAs(f, 'window.' + f));
+  assert(/early|uncertain/i.test((await (async () => { await p.keyboard.press('Control+Shift+s'); await p.click('.export-dialog .fmt button:text-is("WaveJSON")'); const t = await p.locator('.export-dialog').innerText(); await p.keyboard.press('Escape'); return t; })())), 'WaveJSON export says that windows are left out');
 
   assert(errs.length === 0, `no page errors ${errs.join(' | ')}`);
   await b.close();

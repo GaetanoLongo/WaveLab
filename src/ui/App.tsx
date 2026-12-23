@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { create } from 'zustand';
 import { activeLane } from '../core/plot/lanes';
+import { cycleBands } from '../core/plot/cycles';
 import { figureTitleBand, lanesHeight, panelBand, panelsForGroups, resolveTheme, type TraceInput } from '../core/plot/layout';
 import { isPeriodicKind } from '../core/model/signal-defs';
 import { ExportDialog } from './export/ExportDialog';
+import { WaveJsonDialog } from './panels/WaveJsonDialog';
 import { AxesDialog } from './panels/AxesDialog';
 import { FigureSettingsDialog } from './panels/FigureSettings';
 import { SpectrumDialog } from './panels/SpectrumDialog';
@@ -18,7 +20,7 @@ import { MathLabel } from './MathLabel';
 import { Resizer } from './Resizer';
 import { setLayout, useLayout, DEFAULT_LAYOUT } from '../state/layout';
 import { ContextMenu, showContextMenu, type MenuItem } from './ContextMenu';
-import { segmentMenuItems, signalMenuItems } from './signalMenu';
+import { attachItems, segmentMenuItems, signalMenuItems } from './signalMenu';
 import { openSharedFromAddress } from './share';
 import { installPopoverClamp } from './popoverClamp';
 import { formatSI } from '../core/units/si';
@@ -96,6 +98,7 @@ export function App() {
       <ViewsDialog />
       <AnnotationsDialog />
       <CsvImportDialog />
+      <WaveJsonDialog />
       <AxesDialog />
       <AlertDialog />
       <ContextMenu />
@@ -358,8 +361,11 @@ function FigurePlot({ figId, active, onCursor, phoneLayout }: { figId: string; a
   // (on touch screens a vertical swipe scrolls, a horizontal one still pans time).
   const panels = panelsForGroups(fig.mode, groups, {});
   const nPlain = panels.filter((p) => !p.lane).length;
+  const bands = cycleBands(fig.cycles, theme.fontSize);
   const titleSpace =
     figureTitleBand(fig.title, theme) +
+    bands.head +
+    bands.foot +
     panels.reduce((a, p) => a + (p.lane ? 0 : panelBand(fig.axes?.y?.[p.id], theme.fontSize)), 0);
   const minHeight = panels.length > 1 ? nPlain * 40 + lanesHeight(panels, theme, fig.annotations) + 70 + titleSpace : undefined;
 
@@ -376,6 +382,7 @@ function FigurePlot({ figId, active, onCursor, phoneLayout }: { figId: string; a
         theme={theme}
         axes={fig.axes}
         title={fig.title}
+        cycles={fig.cycles}
         showLegend={fig.showLegend}
         groups={groups}
         onCursor={active ? onCursor : undefined}
@@ -422,7 +429,7 @@ function FigurePlot({ figId, active, onCursor, phoneLayout }: { figId: string; a
                 if (info.annotationId) {
                   const id = info.annotationId;
                   selectAnnotation(id);
-                  items.push({ label: 'Edit annotation…', onClick: () => editAnnotation(id) }, { label: 'Delete annotation', danger: true, onClick: () => actions.deleteAnnotation(id) });
+                  items.push({ label: 'Edit annotation…', onClick: () => editAnnotation(id) }, ...attachItems(id), { label: 'Delete annotation', danger: true, onClick: () => actions.deleteAnnotation(id) });
                 } else if (info.signalId) {
                   const s = findSignal(editor.getState().project, info.signalId);
                   actions.select(info.signalId);

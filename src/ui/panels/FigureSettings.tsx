@@ -4,6 +4,7 @@ import { resolveTheme, THEMES, type LegendPosition, type StyleOverrides } from '
 import { actions, useActiveFigure } from '../../state/store';
 import { NumberField } from '../fields/NumberField';
 import { Modal, useDialogs } from '../Modal';
+import { CycleSettings } from './CycleSettings';
 
 const close = () => useDialogs.setState({ settings: false });
 
@@ -143,6 +144,7 @@ function Dialog() {
             title="Multiplies every trace's line width (e.g. 1.8 for slides)"
             onCommit={(v) => set({ lineScale: v })}
           />
+          <CycleSettings />
           <p className="hint-text">Figure size and aspect ratio are chosen when exporting (Export dialog).</p>
         </section>
       </div>
