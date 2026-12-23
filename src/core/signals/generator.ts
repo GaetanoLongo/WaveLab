@@ -9,6 +9,7 @@
 
 import type { GeneratorDef, SignalWindow } from '../model/signal-defs';
 import { compileExtra } from './extra';
+import { lastTwo } from './memo';
 import { compileSource } from './sources';
 import { shapeFor, shapeLeftValue, type PeriodicShape } from './shapes';
 import { DEFAULT_MAX_FEATURES, type Feature, type FeatureQuery, type SignalEval } from './types';
@@ -118,9 +119,11 @@ export function compileGenerator(def: GeneratorDef): SignalEval {
     return { features: out, truncated };
   };
 
+  // Only sines cost more to compute than to look up.
+  const costly = def.generator === 'sine' || def.generator === 'cosine';
   return {
-    value,
-    left,
+    value: costly ? lastTwo(value) : value,
+    left: costly ? lastTwo(left) : left,
     features,
     scale: isDc ? undefined : 1 / f,
     period: infinite && !isDc ? 1 / f : undefined,

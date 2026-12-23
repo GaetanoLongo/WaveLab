@@ -36,6 +36,7 @@ import {
   numericDerivativeOf,
 } from './operators';
 import { checkBudget } from './budget';
+import { lastTwo } from './memo';
 import { withPeriodicCache } from './periodic-cache';
 import { leftValue, MAX_SAMPLES, same, scanSegment } from './scan';
 import { DEFAULT_MAX_FEATURES, type Feature, type FeatureQuery, type Impulse, type SignalEval } from './types';
@@ -552,11 +553,11 @@ export function compileDerived(spec: DerivedSpec, inputs: Map<string, SignalEval
   return {
     impulses: rootImpulses ?? undefined,
     warnings: [...warnings],
-    value: (t) => ev(t, false, null),
+    value: lastTwo((t) => ev(t, false, null)),
     // Left limit: evaluate a hair before t. Inputs' own jumps are handled by their left limits,
     // but switching instants created *inside* the expression (comparator crossings) are only
     // known to ~1e-15 by bisection, so evaluating exactly at t could land after the switch.
-    left: (t) => ev(t - Math.max(1e-13, Math.abs(t) * 1e-13), true, null),
+    left: lastTwo((t) => ev(t - Math.max(1e-13, Math.abs(t) * 1e-13), true, null)),
     features,
     period,
     piecewiseConstant,
