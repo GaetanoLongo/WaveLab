@@ -103,6 +103,17 @@ export interface Annotation {
   size?: number;
 }
 
+/** How a signal is drawn in one figure's stacked mode (a timing-diagram lane, or its ordinary trace). */
+export interface LaneStyle {
+  display: 'analog' | 'logic' | 'bus';
+  /** Bus lanes: text of each constant run (default: decimal). */
+  busFormat?: 'hex' | 'dec' | 'bin' | 'si';
+  /** Logic lanes: values ≥ threshold are 1. Absent: midpoint of the signal's range. */
+  threshold?: number;
+  /** Clock-style arrowheads on the rising or falling edges. */
+  arrows?: 'rise' | 'fall';
+}
+
 export interface Figure {
   id: string;
   name: string;
@@ -121,6 +132,8 @@ export interface Figure {
   annotations?: Annotation[];
   /** Title above all panels (font, size and alignment are free). */
   title?: FigureTitle;
+  /** Timing lanes by signal id, used in stacked mode. Absent entry: ordinary trace. */
+  lanes?: Record<string, LaneStyle>;
 }
 
 /** Measurement cursors: two time cursors (all panels) and two level cursors (target's panel). */

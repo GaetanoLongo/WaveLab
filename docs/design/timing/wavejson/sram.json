@@ -1,0 +1,47 @@
+{
+  "signal": [
+    {
+      "name": "CLK",
+      "wave": "p......."
+    },
+    [
+      "Master",
+      {
+        "name": "ADDR",
+        "wave": "x3.x....",
+        "data": [
+          "A0"
+        ]
+      },
+      {
+        "name": "nRD",
+        "wave": "1.0..1.."
+      },
+      {
+        "name": "nCS",
+        "wave": "1.0..1.."
+      }
+    ],
+    [
+      "Slave",
+      {
+        "name": "DATA",
+        "wave": "z...4.z.",
+        "data": [
+          "D0"
+        ]
+      },
+      {
+        "name": "READY",
+        "wave": "0...10.."
+      }
+    ]
+  ],
+  "head": {
+    "text": "SRAM read",
+    "tick": 0
+  },
+  "foot": {
+    "tock": 0
+  }
+}

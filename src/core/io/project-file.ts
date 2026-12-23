@@ -15,6 +15,7 @@ import {
   SCHEMA_VERSION,
   type Annotation,
   type Figure,
+  type LaneStyle,
   type LineDash,
   type Project,
   type SavedView,
@@ -385,6 +386,7 @@ function readFigure(v: unknown, path: string, ids: Set<string>): Figure {
     ...(f.axes !== undefined ? { axes: readAxes(f.axes, `${path}.axes`) } : {}),
     ...(f.annotations !== undefined ? { annotations: readAnnotations(f.annotations, `${path}.annotations`, ids) } : {}),
     ...(f.title !== undefined ? { title: readTitle(f.title, `${path}.title`) } : {}),
+    ...(f.lanes !== undefined ? { lanes: readLanes(f.lanes, `${path}.lanes`, seen) } : {}),
   };
 }
 
@@ -579,6 +581,29 @@ function readTitle(v: unknown, path: string): FigureTitle {
     out.align = t.align;
   }
   return out;
+}
+
+/** Timing lanes by signal id; entries of signals that are not in the figure are dropped. */
+function readLanes(v: unknown, path: string, shown: Set<string>): Record<string, LaneStyle> {
+  const out: Array<[string, LaneStyle]> = [];
+  for (const [id, raw] of Object.entries(obj(v, path))) {
+    if (!shown.has(id)) continue;
+    const p = `${path}.${id}`;
+    const l = obj(raw, p);
+    if (l.display !== 'analog' && l.display !== 'logic' && l.display !== 'bus') throw new ProjectFileError(`${p}.display must be "analog", "logic" or "bus".`);
+    const lane: LaneStyle = { display: l.display };
+    if (l.busFormat !== undefined) {
+      if (!['hex', 'dec', 'bin', 'si'].includes(l.busFormat as string)) throw new ProjectFileError(`${p}.busFormat must be "hex", "dec", "bin" or "si".`);
+      lane.busFormat = l.busFormat as LaneStyle['busFormat'];
+    }
+    if (l.threshold !== undefined) lane.threshold = num(l.threshold, `${p}.threshold`);
+    if (l.arrows !== undefined) {
+      if (l.arrows !== 'rise' && l.arrows !== 'fall') throw new ProjectFileError(`${p}.arrows must be "rise" or "fall".`);
+      lane.arrows = l.arrows;
+    }
+    out.push([id, lane]);
+  }
+  return Object.fromEntries(out);
 }
 
 function readAxes(v: unknown, path: string): { x?: AxisStyle; y?: Record<string, AxisStyle> } {

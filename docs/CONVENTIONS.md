@@ -251,6 +251,28 @@ excursion beyond top / below base, in % of the swing, shown only above 0.5 % of 
 from the first 50 % crossing until the signal enters a band of ±2 % **of the swing** around the top level and
 stays there until the plateau ends (the next fall through 50 %); not reported if it never enters the band.
 
+## Timing lanes
+- Lanes belong to the figure (`Figure.lanes`, by signal id) and are drawn in stacked mode only; overlay mode
+  draws the ordinary trace. An entry is dropped when its signal leaves the figure or the project.
+- **Logic lane**: 1 where value ≥ threshold, else 0; undefined (NaN) = X, hatched. Automatic threshold =
+  middle of the signal's full range (as for the vertical axis, so zooming never changes it). A constant signal
+  is 1 when positive, else 0. On sloped signals the crossing time is found by bisection.
+- **Bus lane**: one cell per constant stretch, only for signals that are constant between steps (otherwise the
+  ordinary trace is drawn). Hexadecimal and binary apply to whole numbers, others are written in decimal;
+  negative values get a minus sign (no two's complement, because a signal has no bit width).
+- A cell text that does not fit loses digits first (down to 2 significant ones, "with unit" and non-integer
+  values), then is cut with "…", and is hidden below about 1.5 characters.
+- Every transition is centred on the exact time of the edge. Its drawn width is visual only: 2 px between
+  logic levels, 0.3 × the waveform height at the end of a cell, at most 40 % of the shorter neighbouring
+  stretch. Four or more neighbouring stretches narrower than 1.5 px are drawn as a solid band.
+- Clock arrows are left out where the neighbouring edges are too close to tell them apart.
+- A lane is 2.2 × the font size high, plus the room its annotations need above and below the waveform. It has
+  no vertical scale: manual vertical ranges and vertical zoom do not apply. The other panels share the rest.
+- In a shared group each lane gets its own row, the ordinary traces stay together in one panel, and a
+  bracket on the left carries the group's name.
+- TikZ: figures with lanes use the panel sizes of the screen; a lane is a pgfplots axis without lines, its
+  waveform drawn in axis coordinates by the same code as on screen.
+
 ## CSV import
 Delimiter: the candidate (`,` `;` tab, space) that gives several columns consistently *and* the most fully
 numeric rows (so `;` with decimal commas is not read as comma-separated). A decimal comma is assumed only

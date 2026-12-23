@@ -9,7 +9,7 @@ import { compiled } from '../../state/compiled';
 import { actions, astToDisplay, editor, exprToDisplay, useEditor } from '../../state/store';
 import { NumberField } from '../fields/NumberField';
 import { MathLabel } from '../MathLabel';
-import { GeneralGroup, Group, Readout, StyleParams, type UpdAny } from './PropertiesPanel';
+import { GeneralGroup, Group, LaneParams, Readout, StyleParams, type UpdAny } from './PropertiesPanel';
 
 export function DerivedProperties({ sig }: { sig: DerivedSignalDef }) {
   const project = useEditor((s) => s.project);
@@ -121,6 +121,7 @@ export function DerivedProperties({ sig }: { sig: DerivedSignalDef }) {
         </Group>
 
         <StyleParams sig={sig} upd={updAny} disabled={dis} />
+        <LaneParams sig={sig} />
 
         <div className="prop-actions">
           <button onClick={() => actions.invert(sig.id)} title={logic ? 'Swap high and low levels' : 'Negate the expression'}>

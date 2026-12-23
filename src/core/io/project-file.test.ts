@@ -233,3 +233,42 @@ describe('new generator kinds round-trip (F2)', () => {
     expect(back.signals).toEqual(p.signals);
   });
 });
+
+describe('timing lanes in the file', () => {
+  const withLanes = (lanes: unknown) => {
+    const p = sample();
+    p.figures[0]!.panels[0]!.traces = p.signals.map((s) => ({ signalId: s.id }));
+    const f = JSON.parse(serializeProject(p));
+    f.project.figures[0].lanes = lanes;
+    return JSON.stringify(f);
+  };
+
+  it('save → open keeps every lane field', () => {
+    const lanes = {
+      a: { display: 'logic', threshold: 2.5, arrows: 'rise' },
+      b: { display: 'bus', busFormat: 'hex' },
+      c: { display: 'analog' },
+    };
+    const once = parseProjectFile(withLanes(lanes)).project;
+    expect(once.figures[0]!.lanes).toEqual(lanes);
+    expect(parseProjectFile(serializeProject(once)).project).toEqual(once);
+  });
+
+  it('drops lanes of signals that are not in the figure, and unknown fields', () => {
+    const lanes = parseProjectFile(withLanes({ a: { display: 'logic', extra: 1 }, gone: { display: 'logic' } })).project.figures[0]!.lanes;
+    expect(lanes).toEqual({ a: { display: 'logic' } });
+  });
+
+  it('refuses invalid values with the path in the message', () => {
+    for (const [lane, field] of [
+      [{ display: 'wave' }, 'display'],
+      [{}, 'display'],
+      [{ display: 'bus', busFormat: 'octal' }, 'busFormat'],
+      [{ display: 'logic', threshold: 'x' }, 'threshold'],
+      [{ display: 'logic', arrows: 'both' }, 'arrows'],
+    ] as const) {
+      expect(() => parseProjectFile(withLanes({ a: lane }))).toThrow(new RegExp(`lanes\\.a\\.${field}`));
+    }
+    expect(() => parseProjectFile(withLanes([]))).toThrow(ProjectFileError);
+  });
+});

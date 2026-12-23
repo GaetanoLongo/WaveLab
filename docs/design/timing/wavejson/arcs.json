@@ -1,0 +1,34 @@
+{
+  "signal": [
+    {
+      "name": "CLK",
+      "wave": "p.....",
+      "node": "..b..."
+    },
+    {
+      "name": "D",
+      "wave": "x=.x..",
+      "data": [
+        ""
+      ],
+      "node": ".a.c.."
+    },
+    {
+      "name": "Q",
+      "wave": "x.=...",
+      "data": [
+        "Q = D"
+      ],
+      "node": "..d...",
+      "phase": -0.4
+    }
+  ],
+  "edge": [
+    "a<->b tSU",
+    "b<->c tH",
+    "b-~>d tPD"
+  ],
+  "config": {
+    "hscale": 2
+  }
+}

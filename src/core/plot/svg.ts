@@ -84,6 +84,17 @@ function item(it: SceneItem, idPrefix: string): string {
       if (it.dataId) a.push(`data-signal="${esc(it.dataId)}"`);
       return `<path ${a.join(' ')}/>`;
     }
+    case 'poly': {
+      if (it.points.length < 6) return '';
+      let pts = '';
+      for (let i = 0; i < it.points.length; i += 2) pts += `${i ? ' ' : ''}${r2(it.points[i]!)},${r2(it.points[i + 1]!)}`;
+      const a = [`points="${pts}"`, `fill="${it.fill ?? 'none'}"`];
+      if (it.stroke) a.push(`stroke="${it.stroke}"`, `stroke-width="${r2(it.width ?? 1)}"`, 'stroke-linejoin="round"');
+      if (it.opacity !== undefined) a.push(`opacity="${it.opacity}"`);
+      if (it.clipId) a.push(`clip-path="url(#${idPrefix}${it.clipId})"`);
+      if (it.dataId) a.push(`data-signal="${esc(it.dataId)}"`);
+      return `<polygon ${a.join(' ')}/>`;
+    }
     case 'text': {
       // Explicit baseline offsets (fractions of the font size, tuned for Inter) instead of
       // dominant-baseline, which PDF converters and some editors handle inconsistently.
