@@ -247,6 +247,31 @@ export function pageSizePt(o: ExportOptions): [number, number] {
   return o.orientation === 'landscape' ? [Math.max(a, b), Math.min(a, b)] : [Math.min(a, b), Math.max(a, b)];
 }
 
+/**
+ * Family name of the bundled Inter in PDF exports. svg2pdf places centred and right-aligned text, and
+ * the pieces of a label with subscripts, by measuring them with the browser's fonts. The page only names
+ * Inter and does not load it, so the widths of a fallback font were used. The bundled files are therefore
+ * also loaded into the page, under a name nothing else uses: the look of the app does not change.
+ */
+const PDF_FONT = 'WaveLabInter';
+let pdfFonts: Promise<void> | null = null;
+
+function loadPdfFonts(): Promise<void> {
+  pdfFonts ??= Promise.all(
+    ([['Inter-Regular.ttf', 'normal'], ['Inter-Bold.ttf', 'bold']] as const).map(async ([file, weight]) => {
+      const face = new FontFace(PDF_FONT, `url(data:font/ttf;base64,${await fontBase64(file)})`, { weight });
+      document.fonts.add(await face.load());
+    }),
+  ).then(
+    () => undefined,
+    (e) => {
+      pdfFonts = null; // allow a retry
+      throw e;
+    },
+  );
+  return pdfFonts;
+}
+
 /** PDF of the current figure or grid, or of a given scene of size o.width × o.height. */
 export async function renderPdf(o: ExportOptions, scene?: Scene): Promise<Blob> {
   const [{ jsPDF }, , reg, bold] = await Promise.all([
@@ -254,14 +279,15 @@ export async function renderPdf(o: ExportOptions, scene?: Scene): Promise<Blob> 
     import('svg2pdf.js'),
     fontBase64('Inter-Regular.ttf'),
     fontBase64('Inter-Bold.ttf'),
+    loadPdfFonts(),
   ]);
   const [pw, ph] = pageSizePt(o);
   const doc = new jsPDF({ unit: 'pt', format: [pw, ph], orientation: pw > ph ? 'landscape' : 'portrait', compress: true });
   doc.addFileToVFS('Inter-Regular.ttf', reg);
-  doc.addFont('Inter-Regular.ttf', 'Inter', 'normal');
+  doc.addFont('Inter-Regular.ttf', PDF_FONT, 'normal');
   doc.addFileToVFS('Inter-Bold.ttf', bold);
-  doc.addFont('Inter-Bold.ttf', 'Inter', 'bold');
-  doc.setFont('Inter', 'normal');
+  doc.addFont('Inter-Bold.ttf', PDF_FONT, 'bold');
+  doc.setFont(PDF_FONT, 'normal');
   doc.setProperties({ title: o.fileName, creator: `WaveLab ${__APP_VERSION__}` });
 
   // Plot placement: exact page for "plot size", otherwise fitted inside margins or at 96 dpi.
@@ -290,12 +316,16 @@ export async function renderPdf(o: ExportOptions, scene?: Scene): Promise<Blob> 
     // has no Greek letters, minus sign or other symbols. Text needing them uses Inter.
     for (const t of Array.from(el.querySelectorAll('text'))) {
       const family = getComputedStyle(t).fontFamily;
-      if (!/^\s*["']?Inter/i.test(family) && /[^\u0000-\u00ff]/.test(t.textContent ?? '')) t.setAttribute('font-family', 'Inter');
+      if (/^\s*["']?Inter/i.test(family)) t.setAttribute('font-family', `${PDF_FONT}, ${family}`);
+      else if (/[^\u0000-\u00ff]/.test(t.textContent ?? '')) t.setAttribute('font-family', PDF_FONT);
     }
     await doc.svg(el, { x, y, width: w, height: h });
   } finally {
     host.remove();
   }
+  // The file itself names the font Inter, so drawing programs find the installed one.
+  const { getFont } = doc.internal as unknown as { getFont: (name: string, style: string) => { fontName: string } };
+  for (const style of ['normal', 'bold']) getFont(PDF_FONT, style).fontName = 'Inter';
   return doc.output('blob');
 }
 

@@ -4,7 +4,35 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
+const zlib = require('zlib');
 const assert = (c, m) => { if (!c) { console.log('FAIL:', m); process.exitCode = 1; } else console.log('ok  :', m); };
+
+/** Texts of an exported PDF in the embedded font: start x and width in pt (from the font's own width table). */
+function pdfTexts(buf) {
+  const raw = buf.toString('latin1');
+  const out = [];
+  // /W [99 [571] 100 [600 610] …]: glyph widths in 1/1000 of the font size, one table per font.
+  const tables = [...raw.matchAll(/\/W (\[(?:\s*\d+\s*\[[^\]]*\])+\s*\])/g)].map((m) => {
+    const w = {};
+    for (const g of m[1].matchAll(/(\d+)\s*\[([^\]]*)\]/g)) g[2].trim().split(/\s+/).forEach((v, i) => { w[+g[1] + i] = +v; });
+    return w;
+  });
+  for (const m of raw.matchAll(/stream\r?\n/g)) {
+    const start = m.index + m[0].length;
+    let text;
+    try { text = zlib.inflateSync(buf.subarray(start, raw.indexOf('endstream', start))).toString('latin1'); } catch { continue; }
+    for (const bt of text.match(/BT[\s\S]*?ET/g) || []) {
+      const size = +/ ([\d.]+) Tf/.exec(bt)[1];
+      const tm = /([-\d. ]+) Tm/.exec(bt)?.[1].trim().split(/\s+/).map(Number);
+      const hex = /<([0-9a-f]+)> Tj/i.exec(bt)?.[1];
+      if (!tm || !hex) continue;
+      const ids = hex.match(/.{4}/g).map((g) => parseInt(g, 16));
+      const tab = tables.find((t) => ids.every((g) => t[g] !== undefined));
+      if (tab) out.push({ x: tm[4], w: (ids.reduce((a, g) => a + tab[g], 0) / 1000) * size * tm[0], upright: tm[1] === 0 });
+    }
+  }
+  return out;
+}
 
 (async () => {
   const out = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'wavelab-'));
@@ -89,6 +117,12 @@ const assert = (c, m) => { if (!c) { console.log('FAIL:', m); process.exitCode =
   assert(/<polygon/.test(svg) && (svg.match(/<rect[^>]*stroke=/g) || []).length === 0 && svg.includes("0x48 'H'"), 'SVG export has the two lanes (arrows, no axis frames)');
   const pdf = await exportAs('PDF', 'timing.pdf');
   assert(pdf.slice(0, 5).toString() === '%PDF-' && pdf.length > 5000, 'PDF export');
+  // Right-aligned labels: lane names and vertical tick labels must all end on the same vertical line.
+  const texts = pdfTexts(pdf).filter((t) => t.upright);
+  const names = await p.locator('.plot-svg text[text-anchor="end"]').count();
+  const ends = texts.map((t) => t.x + t.w).sort((x, y) => x - y);
+  const aligned = Math.max(...ends.map((e) => ends.filter((o) => Math.abs(o - e) < 0.1).length));
+  assert(names >= 2 && aligned >= names, `PDF: the ${names} right-aligned labels end on one line (${aligned})`);
   const png = await exportAs('PNG', 'timing.png');
   assert(png.slice(1, 4).toString() === 'PNG', 'PNG export');
   const tex = (await exportAs('TikZ', 'timing.tex')).toString();
