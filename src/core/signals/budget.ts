@@ -53,6 +53,12 @@ export function checkBudget(): void {
   if (performance.now() > deadline) throw new BudgetExceeded();
 }
 
+/**
+ * Steps counted so far by `checkBudget`. The difference between two readings measures how much work an
+ * evaluation took, independently of the speed and load of the computer.
+ */
+export const workDone = (): number => counter;
+
 const HEAVY_FOR_MS = 15000;
 const MIN_SLICE_MS = 40;
 let frameDeadline = Infinity;

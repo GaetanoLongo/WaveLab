@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { measureInterval } from '../core/measure/measure';
-import { autoYRange } from '../core/plot/viewport';
+import { autoYRange, fullRange } from '../core/plot/viewport';
+import { isHeavySignal } from '../core/signals/budget';
 import { harmonicSpectrum } from '../core/measure/spectrum';
 import { compiled } from './compiled';
 import { DEFAULT_PWM, expectedFundamental, type PwmConfig } from './pwm';
@@ -181,6 +182,35 @@ describe('regression: delayed gate edges are not lost to rounding', () => {
     const r = autoYRange(sigs); // used to need ~20 s: the load currents over their natural 1 s window
     expect(performance.now() - t0).toBeLessThan(10000);
     expect(r[1]).toBeGreaterThan(r[0]);
+  }, 30000);
+
+  it('1 kHz carrier, 170.37 Hz reference: the load currents get a range and are not given up as too heavy', () => {
+    actions.newProject();
+    actions.createPwm({ ...DEFAULT_PWM, topology: 'three-phase', reference: 'dpwm', carrier: 'triangle', fc: 1000, f1: 170.37, load: true, deadTime: 2e-6 });
+    const p = st().project;
+    for (const n of ['i_{a}', 'i_{b}', 'i_{c}']) {
+      const s = compiled(p.signals.find((x) => x.name === n)!, p);
+      const t0 = performance.now();
+      const r = fullRange(s); // used to run into the 3 s limit, so the currents were not drawn
+      expect(performance.now() - t0).toBeLessThan(2500);
+      expect(isHeavySignal(s)).toBe(false);
+      // The ideal current of the same leg (cheap, sampled over the whole second) peaks at 13.0 … 13.5 A.
+      expect(r![0]).toBeLessThan(-11.5);
+      expect(r![1]).toBeGreaterThan(12);
+      expect(Math.max(-r![0], r![1])).toBeLessThan(14);
+    }
+  }, 30000);
+
+  it('2 kHz carrier, 61.7 Hz reference: the bounded range includes the slow half-waves of the current', () => {
+    actions.newProject();
+    actions.createPwm({ ...DEFAULT_PWM, topology: 'three-phase', reference: 'third', carrier: 'triangle', fc: 2000, f1: 61.7, load: true, deadTime: 2e-6 });
+    const p = st().project;
+    // Computed over the whole second (3 s each): −15.26 … 15.19, −15.38 … 15.38, −15.34 … 15.39 A.
+    for (const n of ['i_{a}', 'i_{b}', 'i_{c}']) {
+      const [lo, hi] = autoYRange([compiled(p.signals.find((x) => x.name === n)!, p)]);
+      expect(lo).toBeLessThan(-15.4);
+      expect(hi).toBeGreaterThan(15.4);
+    }
   }, 30000);
 
   it('a very dense PWM with dead time or load starts with the first 100 carrier cycles', () => {

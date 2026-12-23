@@ -318,5 +318,6 @@ Signals are evaluated synchronously, so a pathological one would freeze the page
 `checkBudget()`; the outermost evaluation of a derived signal has 3 s (`setComputeBudget`). On overrun the
 signal is flagged "heavy" for 15 s, answers *undefined* at once, is left out of the drawing, and the status
 bar says why. Drawing a figure shares an 8 s allowance across all traces (each trace at most 4 s), the automatic
-vertical range 3 s per signal, a spectrum 8 s, a measurement-panel pass 4 s. Editing the project recompiles
+vertical range 3 s per signal (when only the start of a long window can be scanned for edges, the samples that
+cover the rest stop after a fixed amount of work, under 1 s, so the range of a slow signal may miss a later, higher peak), a spectrum 8 s, a measurement-panel pass 4 s. Editing the project recompiles
 the signal and clears the flag.
