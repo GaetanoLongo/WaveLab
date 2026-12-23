@@ -20,7 +20,7 @@ import { MathLabel } from './MathLabel';
 import { Resizer } from './Resizer';
 import { setLayout, useLayout, DEFAULT_LAYOUT } from '../state/layout';
 import { ContextMenu, showContextMenu, type MenuItem } from './ContextMenu';
-import { segmentMenuItems, signalMenuItems } from './signalMenu';
+import { attachItems, segmentMenuItems, signalMenuItems } from './signalMenu';
 import { openSharedFromAddress } from './share';
 import { installPopoverClamp } from './popoverClamp';
 import { formatSI } from '../core/units/si';
@@ -429,7 +429,7 @@ function FigurePlot({ figId, active, onCursor, phoneLayout }: { figId: string; a
                 if (info.annotationId) {
                   const id = info.annotationId;
                   selectAnnotation(id);
-                  items.push({ label: 'Edit annotation…', onClick: () => editAnnotation(id) }, { label: 'Delete annotation', danger: true, onClick: () => actions.deleteAnnotation(id) });
+                  items.push({ label: 'Edit annotation…', onClick: () => editAnnotation(id) }, ...attachItems(id), { label: 'Delete annotation', danger: true, onClick: () => actions.deleteAnnotation(id) });
                 } else if (info.signalId) {
                   const s = findSignal(editor.getState().project, info.signalId);
                   actions.select(info.signalId);

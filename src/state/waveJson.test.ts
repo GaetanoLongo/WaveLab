@@ -67,6 +67,30 @@ describe('WaveJSON import', () => {
     expect(st().notice).toMatch(/keeps the cycle grid/);
   });
 
+  it('attaches connectors to the edges of their points, and writes them back', () => {
+    load(files['/docs/design/timing/wavejson/arcs.json']!);
+    const [clk, d, q] = [sig('CLK').id, sig('D').id, sig('Q').id];
+    expect(fig().annotations).toMatchObject([
+      { kind: 'arrow', text: 't_{SU}', shape: '-', heads: 'both', a0: { signal: d, dir: 'any', index: 0 }, a1: { signal: clk, dir: 'rise', index: 1 } },
+      { text: 't_{H}', a0: { signal: clk, dir: 'rise', index: 1 }, a1: { signal: d, dir: 'any', index: 1 } },
+      { text: 't_{PD}', shape: '-~', heads: 'end', a0: { signal: clk }, a1: { signal: q, dir: 'any', index: 0 } },
+    ]);
+    expect(fig().annotations!.map((a) => [a.t0, a.t1].map((t) => Number((t * 1e6).toFixed(9))))).toEqual([[1, 2], [2, 3], [2, 2.2]]);
+    expect(JSON.parse(write().text).edge).toEqual(['A<->B tSU', 'B<->C tH', 'B-~>D tPD']);
+    expect(write().notes).toEqual([]);
+  });
+
+  it('points without a connector become texts, unknown ones are reported', () => {
+    load(`{signal:[{name:'a', wave:'01.0', node:'.xYz'}], edge:['x~>q lost', 'x=>z', 'x-|z t_su max']}`);
+    expect(fig().annotations).toMatchObject([{ kind: 'arrow', shape: '-|', heads: 'none', text: 't\\_su max', a0: { dir: 'rise' }, a1: { dir: 'fall' } }]);
+    expect(st().notice).toMatch(/x~>q lost.*x=>z/);
+    load(`{signal:[{name:'a', wave:'01.0', node:'.xYz'}]}`);
+    expect(fig().annotations!.map((a) => [a.kind, a.text, a.a0?.index])).toEqual([['text', 'x', 0], ['text', 'z', 0]]);
+    expect(JSON.parse(write().text).signal[0].node).toBe('.x.z');
+    actions.addAnnotation({ kind: 'dim-t', on: null, t0: 0, t1: 1e-6, y0: 0, y1: 0, text: '', color: '#1c2330' });
+    expect(write().notes.join(' ')).toMatch(/1 annotation is not in the file/);
+  });
+
   it('refuses bad input with the reason and changes nothing', () => {
     load({ signal: [{ name: 'a', wave: '01' }] });
     const before = st();

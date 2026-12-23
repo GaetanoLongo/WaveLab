@@ -15,6 +15,8 @@ import {
   SCHEMA_VERSION,
   type Annotation,
   type CycleLabels,
+  type EdgeRef,
+  CONNECTORS,
   type Figure,
   type FigureCycles,
   type LaneStyle,
@@ -496,6 +498,30 @@ function obj(v: unknown, path: string): Record<string, unknown> {
 
 const ANNOTATION_KINDS = ['text', 'arrow', 'dim-t', 'dim-y', 'gap'];
 
+const HEADS = ['none', 'start', 'end', 'both'] as const;
+
+function oneOf<T extends string>(list: readonly T[], v: unknown, path: string): T {
+  if (!list.includes(v as T)) throw new ProjectFileError(`${path} must be one of ${list.join(', ')}.`);
+  return v as T;
+}
+
+/** Edge that one end of an annotation is attached to; left out when its signal is no longer in the file. */
+function edgeRef(key: 'a0' | 'a1', o: Record<string, unknown>, path: string, ids: Set<string>): Partial<Record<'a0' | 'a1', EdgeRef>> {
+  if (o[key] === undefined || o.kind === 'gap') return {};
+  const p = `${path}.${key}`;
+  const r = obj(o[key], p);
+  const signal = str(r.signal, `${p}.signal`);
+  const index = r.index === null ? null : num(r.index, `${p}.index`);
+  if (index !== null && (!Number.isInteger(index) || Math.abs(index) > 1e9)) throw new ProjectFileError(`${p}.index must be a whole number.`);
+  const ref: EdgeRef = {
+    signal,
+    dir: oneOf(['rise', 'fall', 'any'] as const, r.dir, `${p}.dir`),
+    index,
+    ...(r.at !== undefined ? { at: oneOf(['mid', 'start', 'end'] as const, r.at, `${p}.at`) } : {}),
+  };
+  return ids.has(signal) ? { [key]: ref } : {};
+}
+
 function readAnnotations(v: unknown, path: string, ids: Set<string>): Annotation[] {
   const seen = new Set<string>();
   const list = arr(v, path).map((a, i): Annotation => {
@@ -519,6 +545,10 @@ function readAnnotations(v: unknown, path: string, ids: Set<string>): Annotation
       y1: num(o.y1, `${p}.y1`),
       text: str(o.text, `${p}.text`),
       color,
+      ...edgeRef('a0', o, p, ids),
+      ...(o.kind === 'arrow' || o.kind === 'dim-t' ? edgeRef('a1', o, p, ids) : {}),
+      ...(o.shape !== undefined && o.kind === 'arrow' ? { shape: oneOf(CONNECTORS, o.shape, `${p}.shape`) } : {}),
+      ...(o.heads !== undefined && o.kind === 'arrow' ? { heads: oneOf(HEADS, o.heads, `${p}.heads`) } : {}),
       ...(o.width !== undefined && o.width !== null ? { width: Math.min(20, Math.max(0.1, num(o.width, `${p}.width`))) } : {}),
       ...(o.size !== undefined && o.size !== null ? { size: Math.min(8, Math.max(0.3, num(o.size, `${p}.size`))) } : {}),
     };

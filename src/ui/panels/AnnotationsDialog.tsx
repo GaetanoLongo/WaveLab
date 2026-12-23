@@ -1,12 +1,23 @@
 /** Edit the annotations of the active figure: text, signal (panel), colour, positions. */
 
-import { dimensionLabel } from '../../core/plot/annotations';
+import { annotationText, dimensionLabel } from '../../core/plot/annotations';
 import { plainText } from '../../core/plot/mathtext';
-import type { Annotation } from '../../core/model/project';
+import type { Annotation, Connector } from '../../core/model/project';
 import { actions, findSignal, orderedSignals, useActiveFigure, useEditor } from '../../state/store';
 import { editAnnotation, selectAnnotation, useAnnotate } from '../annotate';
 import { NumberField } from '../fields/NumberField';
+import { AnchorField } from './AnchorField';
 import { Modal } from '../Modal';
+
+const SHAPES: Array<[Connector, string]> = [
+  ['-', 'straight'],
+  ['~', 'curved'],
+  ['-~', 'curved at the end'],
+  ['~-', 'curved at the start'],
+  ['-|', 'across, then down'],
+  ['|-', 'down, then across'],
+  ['-|-', 'across, down, across'],
+];
 
 const KIND_LABEL: Record<Annotation['kind'], string> = { text: 'Text', arrow: 'Arrow', 'dim-t': 'Δt dimension', 'dim-y': 'ΔV dimension', gap: 'Gap mark' };
 
@@ -33,7 +44,7 @@ function Dialog({ focus }: { focus: string }) {
             <section key={a.id} className={`ann-item${a.id === focus ? ' focused' : ''}`} onMouseDown={() => selectAnnotation(a.id)}>
               <header>
                 <strong>{KIND_LABEL[a.kind]}</strong>
-                <span className="muted">{a.kind.startsWith('dim') ? dimensionLabel(a, unit) : plainText(a.text)}</span>
+                <span className="muted">{plainText(a.kind.startsWith('dim') ? dimensionLabel(a, unit) : annotationText(a))}</span>
                 <button className="link-btn danger" onClick={() => actions.deleteAnnotation(a.id)}>
                   Delete
                 </button>
@@ -48,7 +59,38 @@ function Dialog({ focus }: { focus: string }) {
                   onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
                 />
               </div>}
-              {a.kind !== 'gap' && <div className="field">
+              {(a.kind === 'arrow' || a.kind === 'dim-t') && (
+                <button className="link-btn" onClick={() => upd({ text: a.text.trim() ? `${a.text} = {Δt}` : '{Δt}' })} disabled={a.text.includes('{Δt}')} title="{Δt} in the text shows the time between the ends">
+                  Insert Δt
+                </button>
+              )}
+              {a.kind === 'arrow' && (
+                <div className="field-pair">
+                  <div className="field">
+                    <label>Line</label>
+                    <select value={a.shape ?? ''} onChange={(e) => upd({ shape: (e.target.value || undefined) as Annotation['shape'] })} title="Connectors have their text in the middle">
+                      <option value="">arrow</option>
+                      {SHAPES.map(([v, text]) => (
+                        <option key={v} value={v}>
+                          {text}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  {a.shape && (
+                    <div className="field">
+                      <label>Heads</label>
+                      <select value={a.heads ?? 'end'} onChange={(e) => upd({ heads: e.target.value as Annotation['heads'] })}>
+                        <option value="end">at the end</option>
+                        <option value="start">at the start</option>
+                        <option value="both">both</option>
+                        <option value="none">none</option>
+                      </select>
+                    </div>
+                  )}
+                </div>
+              )}
+              {a.kind !== 'gap' && !(a.kind === 'arrow' && a.a0 && a.a1) && <div className="field">
                 <label>Panel of</label>
                 <select value={a.on ?? ''} onChange={(e) => upd({ on: e.target.value || null })} title="The annotation uses this signal's panel and vertical units">
                   <option value="">(first panel)</option>
@@ -83,12 +125,14 @@ function Dialog({ focus }: { focus: string }) {
                   title="Multiple of the default line thickness (1 = default)"
                 />
               )}
+              {a.kind !== 'gap' && <AnchorField a={a} end="a0" label={a.kind === 'arrow' || a.kind === 'dim-t' ? 'From edge of' : 'At edge of'} signals={sigs} onChange={(a0) => upd({ a0 })} />}
+              {(a.kind === 'arrow' || a.kind === 'dim-t') && <AnchorField a={a} end="a1" label="To edge of" signals={sigs} onChange={(a1) => upd({ a1 })} />}
               <div className="field-pair">
-                <NumberField label={a.kind === 'dim-t' ? 'From t' : 't'} unit="s" value={a.t0} onCommit={(v) => upd(a.kind === 'dim-y' || a.kind === 'text' || a.kind === 'gap' ? { t0: v, t1: v } : { t0: v })} />
-                {a.kind !== 'dim-t' && a.kind !== 'gap' && <NumberField label={a.kind === 'dim-y' ? 'From y' : 'y'} unit={unit} value={a.y0} onCommit={(v) => upd(a.kind === 'text' ? { y0: v, y1: v } : { y0: v })} />}
+                {!a.a0 && <NumberField label={a.kind === 'dim-t' ? 'From t' : 't'} unit="s" value={a.t0} onCommit={(v) => upd(a.kind === 'dim-y' || a.kind === 'text' || a.kind === 'gap' ? { t0: v, t1: v } : { t0: v })} />}
+                {a.kind !== 'dim-t' && a.kind !== 'gap' && !(a.kind === 'arrow' && a.a0) && <NumberField label={a.kind === 'dim-y' ? 'From y' : 'y'} unit={unit} value={a.y0} onCommit={(v) => upd(a.kind === 'text' ? { y0: v, y1: v } : { y0: v })} />}
                 {a.kind === 'dim-t' && <NumberField label="At y" unit={unit} value={a.y0} onCommit={(v) => upd({ y0: v, y1: v })} />}
               </div>
-              {(a.kind === 'arrow' || a.kind === 'dim-t') && (
+              {(a.kind === 'arrow' || a.kind === 'dim-t') && !a.a1 && (
                 <div className="field-pair">
                   <NumberField label={a.kind === 'arrow' ? 'Head t' : 'To t'} unit="s" value={a.t1} onCommit={(v) => upd({ t1: v })} />
                   {a.kind === 'arrow' && <NumberField label="Head y" unit={unit} value={a.y1} onCommit={(v) => upd({ y1: v })} />}

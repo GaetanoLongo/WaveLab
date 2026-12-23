@@ -325,6 +325,26 @@ stays there until the plateau ends (the next fall through 50 %); not reported if
 - Export → import with the same period gives the same signals for lanes on the grid. Line styles, levels
   and the start time of the cycle grid are not in the file.
 
+- `node` / `edge`: a connector is an arrow attached to the edges at its two points (cycle starts). A point where
+  the lane has no edge keeps its time. The letters of connected points are not drawn; other lower-case points become
+  texts. `tSU` is read as t with the index SU. In the export the points get new letters, only arrows between two edges
+  on the cycles are written, and `{Δt}` is written as its present value.
+
+## Anchored annotations
+- An end of an annotation can be attached to an edge: signal, direction (rising, falling, any) and number, **counted
+  from the start of the signal** (its first instant; for endless signals its start time, for expressions t = 0; endless ones also
+  backwards). The view does not matter, but an edge inserted before it shifts the anchor to the previous one.
+- Edges are the written transitions of timing signals, the jumps of stepped signals, and otherwise the crossings of
+  the middle of the signal's full range. "Any" also counts transitions to or from X, Z and cells.
+- *Point*: middle = the time of the edge; start / end = those of the uncertainty window, else of the transition time,
+  else of the slope (up to the next corner or peak).
+- The times are stored and updated with every edit. If the edge no longer exists, the end stays at its last time and
+  the dialog says so; it is found again when the edge returns. Deleting the signal detaches the end.
+- An attached arrow end is at half height of its signal, in the panel of that signal; an arrow to a hidden signal is
+  not drawn. Dragging moves only what is not attached.
+- `{Δt}` in the text of an arrow or Δt dimension is the time between its ends (4 digits). After `_` or `^` it is an index.
+- TikZ leaves out the label of a Δt dimension that does not fit between its arrowheads, like the screen.
+
 ## CSV import
 Delimiter: the candidate (`,` `;` tab, space) that gives several columns consistently *and* the most fully
 numeric rows (so `;` with decimal commas is not read as comma-separated). A decimal comma is assumed only

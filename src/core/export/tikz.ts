@@ -6,7 +6,7 @@
  * Requires: pgfplots (groupplots library), TikZ arrows.meta.
  */
 
-import { dimensionLabel, gapItems, resolveAnnotations } from '../plot/annotations';
+import { annotationText, connectorItems, dimensionLabel, dimensionText, gapItems, resolveAnnotations } from '../plot/annotations';
 import { cycleLabelItems, cycleLine, cycleLines } from '../plot/cycles';
 import { computeLayout, cycleGap, laneBrackets, laneName, laneScene, timeTicks, type FigureInput } from '../plot/layout';
 import { SYMBOLS, parseMath } from '../plot/mathtext';
@@ -136,7 +136,7 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
 
   // With timing lanes every panel has its own height, so the sizes are those of the screen layout.
   // Then things outside the axes can be placed from there too (`outside`).
-  const hasLanes = layout.panels.some((p) => p.lane) || !!input.cycles;
+  const hasLanes = layout.panels.some((p) => p.lane) || !!input.cycles || anns.some((r) => r.panel1 || r.a.shape);
   const origin = layout.panels[0]!;
   const outside = (x: number, y: number) => `([xshift=${cm(x - origin.x)}, yshift=${cm(origin.y - y)}]group c1r1.north west)`;
   const cycleX = cycleLines(input.cycles, layout);
@@ -214,10 +214,16 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     drawAnnotationsOf(pl, (v) => v / yf);
   });
 
+  /** Drawn after the axes, because it may join two of them. */
+  function connectorsLater(r: (typeof anns)[number]) {
+    return r.a.kind === 'arrow' && !!(r.panel1 || r.a.shape);
+  }
+
   /** Annotations of a panel, in axis coordinates (`ay` = data value → axis value). */
   function drawAnnotationsOf(pl: { id: string }, ay: (v: number) => number, at?: (x: number, y: number) => string) {
     for (const r of anns.filter((x) => x.panel.id === pl.id)) {
       const a = r.a;
+      if (connectorsLater(r)) continue;
       if (a.kind === 'gap') {
         body.push(...itemsToTikz(gapItems(r, layout, th.plotBackground, 1.1 * th.lineScale * (a.width ?? 1)), at!, colour));
         continue;
@@ -230,9 +236,11 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
       if (a.kind === 'text') body.push(`\\node[anchor=west, text=${c}, font=${fontCmd}] at ${P(a.t0, a.y0)} {${texLabel(a.text)}};`);
       else if (a.kind === 'arrow') {
         body.push(`\\draw[${c}, -{Stealth[length=5pt]}, line width=${lw(0.6)}pt] ${P(a.t0, a.y0)} -- ${P(a.t1, a.y1)};`);
-        if (a.text) body.push(`\\node[anchor=${a.t1 > a.t0 ? 'east' : 'west'}, text=${c}, font=\\small] at ${P(a.t0, a.y0)} {${texLabel(a.text)}};`);
+        if (a.text) body.push(`\\node[anchor=${a.t1 > a.t0 ? 'east' : 'west'}, text=${c}, font=\\small] at ${P(a.t0, a.y0)} {${texLabel(annotationText(a))}};`);
       } else if (a.kind === 'dim-t') {
-        body.push(`\\draw[${c}, {Bar[]Stealth[length=4pt]}-{Stealth[length=4pt]Bar[]}, line width=${lw(0.5)}pt] ${P(a.t0, a.y0)} -- node[above, font=\\footnotesize] {${texLabel(dimensionLabel(a, r.unit))}} ${P(a.t1, a.y0)};`);
+        // Left out where it does not fit, like on screen.
+        const label = dimensionText(r, layout, th.fontSize);
+        body.push(`\\draw[${c}, {Bar[]Stealth[length=4pt]}-{Stealth[length=4pt]Bar[]}, line width=${lw(0.5)}pt] ${P(a.t0, a.y0)} -- ${label ? `node[above, font=\\footnotesize] {${texLabel(label)}} ` : ''}${P(a.t1, a.y0)};`);
       } else {
         body.push(`\\draw[${c}, {Bar[]Stealth[length=4pt]}-{Stealth[length=4pt]Bar[]}, line width=${lw(0.5)}pt] ${P(a.t0, a.y0)} -- node[right, font=\\footnotesize] {${texLabel(dimensionLabel(a, r.unit))}} ${P(a.t0, a.y1)};`);
       }
@@ -244,6 +252,13 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     const gap = cycleGap(layout, i);
     if (gap > 0) body.push(...itemsToTikz(cycleX.map((x) => cycleLine(x, pl.y - gap, pl.y, th)), outside, colour));
   });
+  // Connectors, which may join two axes, cut at the outline of the plots like on screen.
+  const connectors = anns.filter(connectorsLater);
+  if (connectors.length) {
+    const last = layout.panels[n - 1]!;
+    const items = connectors.flatMap((r) => connectorItems(r.a.shape ? r : { ...r, a: { ...r.a, shape: '-' } }, layout, th.fontSize, 1.3 * th.lineScale, th.plotBackground));
+    body.push('\\begin{scope}', `\\clip ${outside(layout.plotX, origin.y)} rectangle ${outside(layout.plotX + layout.plotW, last.y + last.h)};`, ...itemsToTikz(items, outside, colour), '\\end{scope}');
+  }
   body.push(...itemsToTikz(cycleLabelItems(input.cycles, layout, th), outside, colour));
   for (const b of laneBrackets(input.panels, layout)) {
     // Beside the lane names, which end 5 pt left of the axes.

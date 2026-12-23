@@ -16,6 +16,7 @@ import {
   NO_CURSORS,
   type Annotation,
   type Cursors,
+  type EdgeRef,
   emptyProject,
   type DerivedSignalDef,
   type Figure,
@@ -36,6 +37,7 @@ import { carryOver, formatWave, gapCycles, parseWave, parseWaveJson, rescale, sp
 import { MAX_LABEL, MAX_TIME } from '../core/io/project-file';
 import { clampTransition, mergeEqual, withState } from '../core/signals/timing';
 import { laneSetting } from '../core/plot/lanes';
+import { anchoredPosition, countFrom, nearestEdge } from '../core/plot/anchors';
 import type { Range } from '../core/plot/range';
 import { fitTimeRange } from '../core/plot/viewport';
 import { rangeOf } from '../core/plot/range';
@@ -368,10 +370,36 @@ function notify(msg: string) {
  * Apply an undoable change to the project. Changes producing no difference are ignored.
  * `key`: edits with the same key in quick succession merge into one undo step.
  */
+/** Signal and counting origin for the anchors of annotations. */
+export function anchorSource(p: Project, id: string) {
+  const def = findSignal(p, id);
+  if (!def) return undefined;
+  const signal = compiled(def, p);
+  return { signal, base: countFrom(def, signal) };
+}
+
+/**
+ * Move the annotations that are attached to edges to where those edges are now. Their times are stored, so
+ * drawing needs no signals, and an annotation whose edge has gone stays where it was.
+ */
+function syncAnchors(p: Project): Project {
+  const moved = p.figures.flatMap((f, i) =>
+    (f.annotations ?? []).flatMap((a, k) => {
+      const patch = a.a0 || a.a1 ? anchoredPosition(a, (id) => anchorSource(p, id)) : null;
+      return patch ? [{ i, k, patch }] : [];
+    }),
+  );
+  if (!moved.length) return p;
+  return produce(p, (d) => {
+    for (const { i, k, patch } of moved) Object.assign(d.figures[i]!.annotations![k]!, patch);
+  });
+}
+
 export function commit(recipe: (d: Draft<Project>) => void, key?: string): void {
   const s = get();
-  const next = produce(s.project, recipe);
-  if (next === s.project) return;
+  const edited = produce(s.project, recipe);
+  if (edited === s.project) return;
+  const next = syncAnchors(edited);
   const now = Date.now();
   // Keys starting with "drag:" belong to one pointer gesture and always merge.
   const merge =
@@ -442,6 +470,7 @@ export const actions = {
 
   /** Replace the whole document (Open) — clears history; restores the saved view if any. */
   loadProject(project: Project, view?: SavedView) {
+    project = syncAnchors(project);
     set(initialState(project));
     const toView = (v: { xRange: [number, number]; yRanges: Record<string, [number, number]>; cursors?: Cursors }): ViewState => ({
       xRange: v.xRange,
@@ -518,8 +547,51 @@ export const actions = {
   updateAnnotation(id: string, patch: Partial<Omit<Annotation, 'id'>>, key?: string) {
     commit((d) => {
       const a = activeFigure(d).annotations?.find((x) => x.id === id);
-      if (a) Object.assign(a, patch);
+      if (!a) return;
+      Object.assign(a, patch);
+      for (const k of ['a0', 'a1', 'shape', 'heads'] as const) if (a[k] === undefined) delete a[k];
     }, key);
+  },
+
+  /** Attach one end of an annotation to the edge of a signal that is nearest to it, or detach it (null). */
+  attachEnd(id: string, end: 'a0' | 'a1', signalId: string | null) {
+    const p = get().project;
+    const a = activeFigure(p).annotations?.find((x) => x.id === id);
+    if (!a) return;
+    const src = signalId === null ? undefined : anchorSource(p, signalId);
+    if (!src) return actions.updateAnnotation(id, { [end]: undefined });
+    const t = end === 'a0' ? a.t0 : a.t1;
+    const [x0, x1] = get().view.xRange;
+    let e: ReturnType<typeof nearestEdge> = null;
+    // Closer edges first: a dense signal has too many in the whole view.
+    for (let w = (x1 - x0) / 1024; !e && w <= 4 * (x1 - x0); w *= 4) e = nearestEdge(src.signal, t, w, src.base);
+    actions.updateAnnotation(id, { [end]: { signal: signalId!, dir: e?.dir ?? 'any', index: e?.index ?? null } });
+  },
+
+  /**
+   * Attach the ends of an annotation to the edges nearest to them, among the shown signals of the figure and at most
+   * `tol` seconds away (its own signal wins a tie). Ends without such an edge stay free.
+   */
+  attachAnnotation(id: string, tol: number) {
+    const p = get().project;
+    const fig = activeFigure(p);
+    const a = fig.annotations?.find((x) => x.id === id);
+    if (!a || a.kind === 'gap') return;
+    const sigs = orderedSignals(p, fig.id).filter((s) => s.style.visible);
+    sigs.sort((x, y) => Number(y.id === a.on) - Number(x.id === a.on));
+    const nearest = (t: number): EdgeRef | undefined => {
+      let best: { ref: EdgeRef; d: number } | undefined;
+      for (const s of sigs) {
+        const src = anchorSource(p, s.id)!;
+        const e = nearestEdge(src.signal, t, tol, src.base);
+        if (e && (!best || Math.abs(e.t - t) < best.d - 1e-3 * tol)) best = { ref: { signal: s.id, dir: e.dir, index: e.index }, d: Math.abs(e.t - t) };
+      }
+      return best?.ref;
+    };
+    const a0 = nearest(a.t0);
+    const a1 = a.kind === 'arrow' || a.kind === 'dim-t' ? nearest(a.t1) : undefined;
+    if (!a0 && !a1) return notify('No edge near the ends of this annotation.');
+    actions.updateAnnotation(id, { ...(a0 ? { a0 } : {}), ...(a1 ? { a1 } : {}) });
   },
 
   deleteAnnotation(id: string) {
@@ -844,7 +916,12 @@ export const actions = {
         for (const panel of fig.panels) panel.traces = panel.traces.filter((t) => t.signalId !== sig.id);
         dropGaps(fig, sig.id);
         // Annotations placed on this signal's panel fall back to the first panel.
-        for (const a of fig.annotations ?? []) if (a.on === sig.id) a.on = null;
+        for (const a of fig.annotations ?? []) {
+          if (a.on === sig.id) a.on = null;
+          // Attached ones stay at their last place.
+          if (a.a0?.signal === sig.id) delete a.a0;
+          if (a.a1?.signal === sig.id) delete a.a1;
+        }
         dropLane(fig, sig.id);
       }
     });
@@ -1160,7 +1237,7 @@ export const actions = {
     if (typeof doc === 'string') return doc;
     const built = buildWaveImport(doc, period, newId, get().project.signals.length);
     if (typeof built === 'string') return built;
-    const notes = [...doc.notes];
+    const notes = [...doc.notes, ...built.notes];
     const target = figureId === null ? undefined : get().project.figures.find((f) => f.id === figureId);
     if (figureId !== null && !target) return 'That figure no longer exists.';
     if (target?.cycles && (built.cycles.head || built.cycles.foot || target.cycles.period !== period)) notes.push('The figure keeps the cycle grid it had.');

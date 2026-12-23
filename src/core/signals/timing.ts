@@ -17,8 +17,8 @@ export function compileTiming(def: TimingParams & { timing: { delay: number } })
     const t1 = delay + (segments[index + 1]?.t ?? def.end);
     // Two starts can fall on the same number far from zero: the earlier segment has no length left.
     if (!(t1 > t0)) return;
-    const { state, value, label, fill } = s;
-    states.push({ t0, t1, state, index, ...(state === 'bus' ? { value, label, fill } : s.arrow ? { arrow: true } : {}) });
+    const { state, value, label, fill, early, late } = s;
+    states.push({ t0, t1, state, index, ...(early ? { early } : {}), ...(late ? { late } : {}), ...(state === 'bus' ? { value, label, fill } : s.arrow ? { arrow: true } : {}) });
   });
   const n = states.length;
   if (n === 0) return { value: () => NaN, features: () => ({ features: [], truncated: false }) };
@@ -46,7 +46,7 @@ export function compileTiming(def: TimingParams & { timing: { delay: number } })
     }
     return { features: out, truncated: false };
   };
-  return { value, left, features, states, piecewiseConstant: true, extent: [start, end], scale: (end - start) / n };
+  return { value, left, features, states, ...(def.transition > 0 ? { transition: def.transition } : {}), piecewiseConstant: true, extent: [start, end], scale: (end - start) / n };
 }
 
 /** Index of the last span that starts at or before t (0 when t is before all of them). */

@@ -937,7 +937,10 @@ function buildFigureInner(input: FigureInput): { scene: Scene; layout: FigureLay
   }
   if (input.annotations?.length) {
     const unitOf = (id: string) => input.panels.flatMap((p) => p.traces).find((t) => t.id === id)?.unit;
-    drawAnnotations(items, resolveAnnotations(input.annotations, layout, unitOf), layout, fs, th.lineScale, input.selectedAnnotation, th.plotBackground);
+    // Connectors run from panel to panel, so they are cut only at the outline of all of them.
+    const first = layout.panels[0]!;
+    if (input.annotations.some((a) => a.shape)) clips.push({ id: 'clip-plots', x: layout.plotX, y: first.y, w: layout.plotW, h: lastPanel!.y + lastPanel!.h - first.y });
+    drawAnnotations(items, resolveAnnotations(input.annotations, layout, unitOf), layout, fs, th.lineScale, input.selectedAnnotation, th.plotBackground, 'clip-plots');
   }
   if (input.cursors) drawCursors(items, input.cursors, layout, fs);
 

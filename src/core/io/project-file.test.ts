@@ -302,6 +302,31 @@ describe('cycle grid and gap marks in the file', () => {
   });
 });
 
+describe('anchored annotations in the file', () => {
+  const on = sample().signals[0]!.id;
+  const A = { id: 'n', kind: 'arrow', on, t0: 1, t1: 2, y0: 0, y1: 0, text: 't = {Δt}', color: '#1c2330', a0: { signal: on, dir: 'rise', index: 3, at: 'end' }, a1: { signal: on, dir: 'any', index: null }, shape: '-~', heads: 'both' };
+  const read = (a: Record<string, unknown>) => {
+    const f = JSON.parse(serializeProject(sample()));
+    f.project.figures[0].annotations = [a];
+    return parseProjectFile(JSON.stringify(f)).project;
+  };
+
+  it('save → open keeps every field; an end on a missing signal becomes free', () => {
+    const p = read(A);
+    expect(p.figures[0]!.annotations).toEqual([A]);
+    expect(parseProjectFile(serializeProject(p)).project).toEqual(p);
+    const { a1: _gone, ...rest } = A;
+    expect(read({ ...A, a1: { ...A.a1, signal: 'gone' } }).figures[0]!.annotations).toEqual([rest]);
+  });
+
+  it('refuses invalid values with the path in the message', () => {
+    for (const [patch, msg] of [
+      [{ a0: 3 }, /a0/], [{ a0: { ...A.a0, dir: 'up' } }, /a0\.dir/], [{ a0: { ...A.a0, index: 0.5 } }, /a0\.index/], [{ a1: { ...A.a0, at: 'x' } }, /a1\.at/],
+      [{ shape: '~~' }, /shape/], [{ heads: 1 }, /heads/],
+    ] as const) expect(() => read({ ...A, ...patch }), JSON.stringify(patch)).toThrow(msg);
+  });
+});
+
 describe('timing signals in the file', () => {
   const FULL = {
     id: 't', name: 'DATA', unit: '', locked: false,

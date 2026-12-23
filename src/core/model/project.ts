@@ -91,6 +91,20 @@ export interface Panel {
  *  - gap:   two slanted strokes across the timing lane of `on` at t0 (time left out; visual only)
  * `on` = signal whose panel (and vertical units) the annotation uses; null = first panel.
  */
+/** Shapes of a connector between two edges, as WaveDrom writes them: straight, curved, and with right angles. */
+export const CONNECTORS = ['-', '~', '-~', '~-', '-|', '|-', '-|-'] as const;
+export type Connector = (typeof CONNECTORS)[number];
+
+/** An edge of a signal, counted from the start of the signal (first = 0). */
+export interface EdgeRef {
+  signal: string;
+  dir: 'rise' | 'fall' | 'any';
+  /** null = no edge: the stored time, at the height of this signal. */
+  index: number | null;
+  /** Point of a sloped transition or of its window (default: mid). */
+  at?: 'mid' | 'start' | 'end';
+}
+
 export interface Annotation {
   id: string;
   kind: 'text' | 'arrow' | 'dim-t' | 'dim-y' | 'gap';
@@ -105,6 +119,13 @@ export interface Annotation {
   width?: number;
   /** Text size as a multiple of the figure's font size (1 when absent). */
   size?: number;
+  /** Edges the ends (t0, y0) and (t1, y1) are attached to. The stored times follow them and stay when an edge goes. */
+  a0?: EdgeRef;
+  a1?: EdgeRef;
+  /** Arrows: connector shape, with the label in the middle. Absent = plain arrow with the label at its tail. */
+  shape?: Connector;
+  /** Heads of a connector (end when absent). */
+  heads?: 'none' | 'start' | 'end' | 'both';
 }
 
 /** How a signal is drawn in one figure's stacked mode (a timing-diagram lane, or its ordinary trace). */

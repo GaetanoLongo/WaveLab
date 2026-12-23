@@ -4,7 +4,7 @@
  * docs/design/timing-diagrams.md §8.2. The figure is built in src/state/waveJson.ts.
  */
 
-import type { Annotation, CycleLabels, LaneStyle, TimingSignalDef } from '../model/project';
+import type { Annotation, Connector, CycleLabels, LaneStyle, TimingSignalDef } from '../model/project';
 import type { CycleGrid, TimingParams, TimingSegment } from '../model/signal-defs';
 import { parseMath } from '../plot/mathtext';
 import { parseRelaxedJson, RelaxedJsonError } from './relaxed-json';
@@ -203,6 +203,33 @@ export function exportText(label: string): string {
   // A subscript without braces before more text ("V_grid"): the same label, written with them.
   return parseMath(label).map((r) => (r.shift === 'none' ? r.text.replace(/[\\_^{}$]/g, '\\$&') : `${r.shift === 'sub' ? '_' : '^'}{${r.text}}`)).join('');
 }
+
+/** Label of a connector: "tSU" is the customary way to write t_{SU} in a plain text. */
+export const importEdgeText = (s: string): string => (/^t[A-Z][A-Za-z0-9]*(?![\w^])/.test(s) ? s.replace(/^t([A-Z][A-Za-z0-9]*)(.*)$/s, (_, i: string, rest: string) => `t_{${i}}${importText(rest)}`) : importText(s));
+
+export function exportEdgeText(label: string): string {
+  const s = label.replace(/^t_\{([A-Z][A-Za-z0-9]*)\}/, 't$1');
+  const [, head, rest] = /^(t[A-Z][A-Za-z0-9]*)?(.*)$/s.exec(s)!;
+  const text = (s !== label ? head : exportText(head ?? '')) + exportText(rest!);
+  return importEdgeText(text) === label ? text : exportText(label);
+}
+
+export interface WaveEdge {
+  from: string;
+  to: string;
+  shape: Connector;
+  heads: NonNullable<Annotation['heads']>;
+  label: string;
+}
+
+/** An entry of `edge`: "a~>b text"; null if it is not one. */
+export function parseEdge(s: string): WaveEdge | null {
+  const m = /^\s*(\S)(<)?(-\|-|-\||\|-|-~|~-|-|~)(>)?(\S)(?:\s+([\s\S]*))?$/.exec(s);
+  if (!m) return null;
+  return { from: m[1]!, to: m[5]!, shape: m[3] as Connector, heads: m[2] ? (m[4] ? 'both' : 'start') : m[4] ? 'end' : 'none', label: (m[6] ?? '').trim() };
+}
+
+export const formatEdge = (e: WaveEdge): string => `${e.from}${e.heads === 'both' || e.heads === 'start' ? '<' : ''}${e.shape}${e.heads === 'both' || e.heads === 'end' ? '>' : ''}${e.to}${e.label ? ` ${e.label}` : ''}`;
 
 // --- documents ------------------------------------------------------------------------
 

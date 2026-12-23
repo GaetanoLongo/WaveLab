@@ -452,7 +452,10 @@ export function PlotView(props: PlotViewProps) {
       const dt = pxToT(layout, x) - pxToT(layout, drag.startX);
       const dv = pxToY(panel, y) - pxToY(panel, drag.startY);
       const o = drag.orig;
-      props.onAnnotationChange?.(drag.id, { t0: o.t0 + dt, t1: o.t1 + dt, y0: o.y0 + dv, y1: o.y1 + dv }, drag.key);
+      // An attached end stays at its edge; an arrow is then also held at the height of that signal.
+      const held = (ref: unknown, t: Partial<Annotation>, v: Partial<Annotation>) => (ref ? (o.kind === 'arrow' ? {} : v) : { ...t, ...v });
+      const single = o.kind === 'text' || o.kind === 'dim-y' ? o.a0 : o.a1;
+      props.onAnnotationChange?.(drag.id, { ...held(o.a0, { t0: o.t0 + dt }, { y0: o.y0 + dv }), ...held(single, { t1: o.t1 + dt }, { y1: o.y1 + dv }) }, drag.key);
       return;
     }
     if (drag.kind === 'cursor') {

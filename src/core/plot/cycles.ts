@@ -29,7 +29,7 @@ export function cycleLines(c: FigureCycles | undefined, l: FigureLayout): number
 }
 
 export const cycleLine = (x: number, y1: number, y2: number, th: PlotTheme): SceneItem => ({
-  type: 'line', x1: x, y1, x2: x, y2, stroke: th.gridMajor, width: 1, dash: 'dotted', opacity: Math.min(1, th.gridMajorOpacity * 2.2),
+  type: 'line', x1: x, y1, x2: x, y2, stroke: th.gridMajor, width: 1, dash: 'dotted', opacity: Math.min(1, th.gridMajorOpacity * 1.6),
 });
 
 /** Numbers of the cycles in view, thinned out where they would touch each other. */

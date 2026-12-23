@@ -272,6 +272,36 @@ function pdfTexts(buf) {
   await row('SCK').waitFor();
   assert(await looksLike(seen), 'gaps, arrows, empty rows and cycle grid are saved');
 
+  // Annotations attached to edges
+  const texts2 = async (s) => (await svgText()).filter((x) => x.includes(s));
+  await p.click('button[aria-label="New project"]');
+  await p.click('.tool:has-text("Import WaveJSON")');
+  await p.fill(`${J} textarea`, wj('arcs'));
+  await per.fill('10n'); await per.press('Enter');
+  await p.click(`${J} button.primary`);
+  await row('Q').waitFor();
+  assert((await texts2('SU')).length === 1 && (await texts2('PD')).length === 1, 'connectors of a WaveJSON file are drawn with their texts');
+  await p.click('button[aria-label="Annotations"]'); await p.click('.annotate-menu button:has-text("Edit annotations")');
+  const items = p.locator('.annotations-dialog .ann-item');
+  const val = (i, l) => items.nth(i).locator('.field', { has: p.locator(`label:text-is("${l}")`) }).locator('input, select');
+  assert((await val(0, 'From edge of').inputValue()) !== '' && (await val(0, 't').count()) === 0, 'the dialog shows the edge an end is attached to');
+  await items.nth(0).locator('button:has-text("Insert Δt")').click();
+  assert((await texts2('10 ns')).length === 1, '{Δt} shows the time between the edges');
+  await items.nth(0).locator('.field', { has: p.locator('label:text-is("No.")') }).nth(1).locator('input').fill('9');
+  await p.keyboard.press('Enter');
+  assert(/no such edge/.test(await items.nth(0).innerText()), 'an edge that does not exist is reported');
+  await p.keyboard.press('Control+z');
+  await p.click('.annotations-dialog button:has-text("Done")');
+  await p.keyboard.press('Control+z');
+  await row('D').click();
+  await type('Wave', 'x.=.x..');
+  await p.click('button[aria-label="Annotations"]'); await p.click('.annotate-menu button:has-text("Edit annotations")');
+  assert(/At 40 ns/.test(await items.nth(1).innerText()), 'moving an edge moves the end attached to it');
+  await val(1, 'To edge of').selectOption('');
+  assert((await val(1, 'Head t').inputValue()) === '40 ns', 'a detached end stays where it was and can be typed');
+  await p.screenshot({ path: path.join(out, 'timing-anchors.png') });
+  await p.click('.annotations-dialog button:has-text("Done")');
+
   assert(errs.length === 0, `no page errors ${errs.join(' | ')}`);
   await b.close();
 })();
