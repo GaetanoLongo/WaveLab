@@ -2,6 +2,7 @@ import { plainText } from '../../core/plot/mathtext';
 /** Contextual parameter editor for the selected signal. Every change applies immediately. */
 
 import { useState, type ReactNode } from 'react';
+import { MAX_SPACE } from '../../core/io/project-file';
 import { laneLevels, laneSetting } from '../../core/plot/lanes';
 import type { GeneratorSignalDef, LaneStyle, LineDash, SignalDef } from '../../core/model/project';
 import { isPeriodicKind, phaseToTime, timeToPhase, type SignalWindow } from '../../core/model/signal-defs';
@@ -869,6 +870,7 @@ export function LaneParams({ sig }: { sig: SignalDef }) {
           </div>
         </>
       )}
+      <NumberField label="Space above" title="Empty rows above this lane" unit="rows" plain min={0} max={MAX_SPACE} value={lane.space ?? 0} onCommit={(v) => set({ space: Math.round(v) || undefined })} />
     </Group>
   );
 }

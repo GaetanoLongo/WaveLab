@@ -11,10 +11,11 @@ import { activeLane } from '../../core/plot/lanes';
 import { compiled } from '../../state/compiled';
 import { actions, activeFigure, editor, figureGroups, orderedSignals, viewOf } from '../../state/store';
 import { gridColumns } from '../../core/model/project';
+import { defaultExportCycle, exportWaveJson, type WaveExport } from '../../state/waveJson';
 import { composeScenes } from '../../core/plot/scene';
 import { downloadBlob } from '../fileio';
 
-export type ExportFormat = 'png' | 'svg' | 'pdf' | 'csv' | 'tex';
+export type ExportFormat = 'png' | 'svg' | 'pdf' | 'csv' | 'tex' | 'wavejson';
 export type PageSize = 'plot' | 'A4' | 'A3' | 'Letter' | 'custom';
 
 export interface ExportOptions {
@@ -42,6 +43,8 @@ export interface ExportOptions {
   csvEdges: boolean;
   /** TikZ: a complete standalone document (else only the tikzpicture). */
   tikzStandalone: boolean;
+  /** WaveJSON: duration (s) of one cycle; unset = that of the figure's lanes. */
+  waveCycle?: number;
 }
 
 export const DEFAULT_EXPORT: Omit<ExportOptions, 'fileName'> = {
@@ -134,6 +137,7 @@ function figureInputFor(figId: string, width: number, height: number, transparen
     axes: fig.axes,
     title: fig.title,
     annotations: fig.annotations,
+    cycles: fig.cycles,
   };
 }
 
@@ -143,6 +147,16 @@ export function tikzString(o: ExportOptions): string {
   return figureToTikz(figureInputFor(st.activeFigureId, o.width, o.height, false, false), { standalone: o.tikzStandalone, samples: 600 });
 }
 
+/** WaveJSON of the current figure's timing signals, and what it leaves out. */
+export function waveJsonExport(o: Pick<ExportOptions, 'waveCycle'>): WaveExport {
+  const st = editor.getState();
+  const fig = activeFigure(st.project, st.activeFigureId);
+  return exportWaveJson(st.project.signals, fig, o.waveCycle ?? defaultExportCycle(st.project.signals, fig));
+}
+
+const textOf = (o: ExportOptions) => (o.format === 'svg' ? svgString(o) : o.format === 'csv' ? csvString(o) : o.format === 'wavejson' ? waveJsonExport(o).text : tikzString(o));
+export const formatLabel = (f: ExportFormat) => (f === 'tex' ? 'TikZ' : f === 'wavejson' ? 'WaveJSON' : f.toUpperCase());
+
 /** Copy the export to the clipboard: PNG as an image, the text formats as text. */
 export async function copyExport(o: ExportOptions): Promise<string> {
   if (!navigator.clipboard) throw new Error('the clipboard is not available in this browser');
@@ -151,9 +165,8 @@ export async function copyExport(o: ExportOptions): Promise<string> {
     await navigator.clipboard.write([new ClipboardItem({ 'image/png': renderPng({ ...o, format: 'png' }) })]);
     return 'PNG image copied to the clipboard.';
   }
-  const text = o.format === 'svg' ? svgString(o) : o.format === 'csv' ? csvString(o) : tikzString(o);
-  await navigator.clipboard.writeText(text);
-  return `${o.format === 'tex' ? 'TikZ' : o.format.toUpperCase()} copied to the clipboard.`;
+  await navigator.clipboard.writeText(textOf(o));
+  return `${formatLabel(o.format)} copied to the clipboard.`;
 }
 
 function cursorSpecFor(figId: string) {
@@ -366,6 +379,10 @@ export function csvString(o: ExportOptions): string {
 export async function runExport(o: ExportOptions): Promise<void> {
   if (o.format === 'tex') {
     downloadBlob(new Blob([tikzString(o)], { type: 'application/x-tex' }), `${o.fileName}.tex`);
+    return;
+  }
+  if (o.format === 'wavejson') {
+    downloadBlob(new Blob([waveJsonExport(o).text], { type: 'application/json' }), `${o.fileName}.json`);
     return;
   }
   if (o.format === 'csv') {

@@ -43,6 +43,10 @@ export function segmentMenuItems(s: TimingSignalDef, segment: number, editText: 
   for (const [state, label] of [['0', 'Set to 0'], ['1', 'Set to 1'], ['x', 'Set to X (unknown)'], ['z', 'Set to Z (high impedance)'], ['bus', 'Set to bus cell']] as const) {
     if (state !== now) items.push({ label, disabled: s.locked, onClick: () => actions.setSegmentState(s.id, segment, state) });
   }
+  if (now === '0' || now === '1') {
+    const on = !!s.segments[segment]!.arrow;
+    items.push({ label: on ? 'Remove the edge arrow' : 'Arrow on the starting edge', disabled: s.locked, onClick: () => actions.setSegmentArrow(s.id, segment, !on) });
+  }
   items.push('separator');
   return items;
 }

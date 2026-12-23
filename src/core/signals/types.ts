@@ -53,6 +53,8 @@ export interface StateSpan {
   value?: number;
   label?: string;
   fill?: string;
+  /** Arrowhead on the edge at t0. */
+  arrow?: true;
   /** Position of the segment in the definition. */
   index: number;
 }

@@ -37,7 +37,7 @@ import { panRange, zoomRange } from '../../core/plot/viewport';
 import { cycleStarts, snapPoints, type PointOptions, type SnapPoint } from '../../core/snap/points';
 import { computeSnap, gridPoints, type SnapSettings } from '../../core/snap/snap';
 import { formatSI } from '../../core/units/si';
-import type { Annotation } from '../../core/model/project';
+import type { Annotation, FigureCycles } from '../../core/model/project';
 import { annotationAt, resolveAnnotations } from '../../core/plot/annotations';
 import { laneLevels, onWritten } from '../../core/plot/lanes';
 import { spanAt, transitionLabel, transitions } from '../../core/signals/timing';
@@ -93,6 +93,8 @@ export interface PlotViewProps {
   title?: FigureTitle;
   /** Double-click on an axis area: 'x' or a panel id (instead of fit-all). */
   onAxisDoubleClick?(axis: string): void;
+  /** Clock cycles over the time axis. */
+  cycles?: FigureCycles;
   /** Annotations of the figure, the selected one, and the placement tool (if any). */
   annotations?: Annotation[];
   selectedAnnotation?: string | null;
@@ -184,9 +186,10 @@ export function PlotView(props: PlotViewProps) {
         axes: props.axes,
         title: props.title,
         annotations: annList,
+        cycles: props.cycles,
         selectedAnnotation: props.selectedAnnotation,
       }),
-    [size, panels, props.xRange, props.theme, props.showLegend, props.cursors, props.axes, props.title, annList, props.selectedAnnotation],
+    [size, panels, props.xRange, props.theme, props.showLegend, props.cursors, props.axes, props.title, props.cycles, annList, props.selectedAnnotation],
   );
   const resolvedAnns = useMemo(
     () => resolveAnnotations(props.annotations, layout, (id) => props.traces.find((t) => t.id === id)?.unit),

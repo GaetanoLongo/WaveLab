@@ -6,8 +6,9 @@
  * Requires: pgfplots (groupplots library), TikZ arrows.meta.
  */
 
-import { dimensionLabel, resolveAnnotations } from '../plot/annotations';
-import { computeLayout, laneBrackets, laneName, laneScene, timeTicks, type FigureInput } from '../plot/layout';
+import { dimensionLabel, gapItems, resolveAnnotations } from '../plot/annotations';
+import { cycleLabelItems, cycleLine, cycleLines } from '../plot/cycles';
+import { computeLayout, cycleGap, laneBrackets, laneName, laneScene, timeTicks, type FigureInput } from '../plot/layout';
 import { SYMBOLS, parseMath } from '../plot/mathtext';
 import type { SceneItem } from '../plot/scene';
 import { sampleSignal } from '../plot/sampler';
@@ -134,7 +135,11 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
   const anns = resolveAnnotations(input.annotations, layout, (id) => input.panels.flatMap((p) => p.traces).find((t) => t.id === id)?.unit);
 
   // With timing lanes every panel has its own height, so the sizes are those of the screen layout.
-  const hasLanes = layout.panels.some((p) => p.lane);
+  // Then things outside the axes can be placed from there too (`outside`).
+  const hasLanes = layout.panels.some((p) => p.lane) || !!input.cycles;
+  const origin = layout.panels[0]!;
+  const outside = (x: number, y: number) => `([xshift=${cm(x - origin.x)}, yshift=${cm(origin.y - y)}]group c1r1.north west)`;
+  const cycleX = cycleLines(input.cycles, layout);
   const cm = (px: number) => `${(px * PX_TO_CM).toFixed(3)}cm`;
   const gapAbove = (i: number) => (i === 0 ? 0 : layout.panels[i]!.y - layout.panels[i - 1]!.y - layout.panels[i - 1]!.h);
   const minGap = Math.min(...layout.panels.slice(1).map((_, i) => gapAbove(i + 1)), 14);
@@ -145,6 +150,7 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     hasLanes ? `  width=${cm(layout.plotW)}, scale only axis,` : `  width=${widthCm.toFixed(2)}cm, height=${heightCm.toFixed(2)}cm, scale only axis=false,`,
     `  xmin=${num(t0 / tf)}, xmax=${num(t1 / tf)}, xlabel={${texLabel(xTitle)}},`,
     `  grid=major, major grid style={line width=0.2pt, draw=gray!35}, tick label style={font=\\small}, label style={font=\\small},`,
+    ...(layout.cycles?.foot ? [`  xticklabel style={yshift=-${cm(layout.cycles.foot)}},`] : []),
     `  scaled ticks=false, legend style={font=\\footnotesize, draw=gray!60}, legend cell align=left]`,
   );
 
@@ -162,11 +168,12 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
       const name = laneName(pin?.title ?? '', pl, layout, th.fontSize);
       const row = num((pl.y + pl.h - (pl.lane.top + pl.lane.bottom) / 2) / pl.h);
       body.push(
-        `\\nextgroupplot[${[...size, 'ymin=0', 'ymax=1', 'ytick=\\empty', 'axis line style={draw=none}', 'tick style={draw=none}', `every axis y label/.style={at={(axis description cs:0,${row})}, anchor=east, xshift=-5pt, inner sep=0pt, font=\\small}`, `ylabel={${texLabel(name?.text ?? '')}}`].join(', ')}]`,
+        `\\nextgroupplot[${[...size, 'ymin=0', 'ymax=1', 'ytick=\\empty', 'axis line style={draw=none}', 'tick style={draw=none}', ...(cycleX.length ? ['xmajorgrids=false'] : []), `every axis y label/.style={at={(axis description cs:0,${row})}, anchor=east, xshift=-5pt, inner sep=0pt, font=\\small}`, `ylabel={${texLabel(name?.text ?? '')}}`].join(', ')}]`,
+        ...itemsToTikz(cycleX.map((x) => cycleLine(x, pl.y, pl.y + pl.h, th)), at, colour),
         ...itemsToTikz(laneScene(traces[0]!, pl, layout, th), at, colour),
         ...(idx === n - 1 ? itemsToTikz([{ type: 'line', x1: pl.x, y1: pl.y + pl.h, x2: pl.x + pl.w, y2: pl.y + pl.h, stroke: th.axisColor, width: 1 }], at, colour) : []),
       );
-      drawAnnotationsOf(pl, (v) => (v - lo) / (hi - lo));
+      drawAnnotationsOf(pl, (v) => (v - lo) / (hi - lo), at);
       return;
     }
     const yt = pl.log ? null : niceTicks(lo, hi, 5, unit, 1e12, { step: ys?.tickStep, decimals: ys?.decimals });
@@ -181,6 +188,10 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     const pt = ys?.panelTitle?.trim();
     if (pt) opts.push(`title={${texLabel(pt)}}`);
     body.push(`\\nextgroupplot[${opts.join(', ')}]`);
+    for (const x of cycleX) {
+      const at = num((t0 + ((x - layout.plotX) / layout.plotW) * (t1 - t0)) / tf);
+      body.push(`\\draw[${colour(th.gridMajor)}, line width=0.75pt, dotted] ({axis cs:${at},${num(hi / yf)}}|-{rel axis cs:0,0}) -- ({axis cs:${at},${num(hi / yf)}}|-{rel axis cs:0,1});`);
+    }
     for (const tr of traces) {
       const s = sampleSignal(tr.signal, t0, t1, Math.max(50, o.samples));
       const style = `${colour(tr.color)}, line width=${(tr.lineWidth * th.lineScale * 0.75).toFixed(2)}pt, ${tikzDash(s.mode === 'envelope' ? 'solid' : tr.dash)}`;
@@ -204,9 +215,13 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
   });
 
   /** Annotations of a panel, in axis coordinates (`ay` = data value → axis value). */
-  function drawAnnotationsOf(pl: { id: string }, ay: (v: number) => number) {
+  function drawAnnotationsOf(pl: { id: string }, ay: (v: number) => number, at?: (x: number, y: number) => string) {
     for (const r of anns.filter((x) => x.panel.id === pl.id)) {
       const a = r.a;
+      if (a.kind === 'gap') {
+        body.push(...itemsToTikz(gapItems(r, layout, th.plotBackground, 1.1 * th.lineScale * (a.width ?? 1)), at!, colour));
+        continue;
+      }
       const c = colour(a.color);
       const lw = (base: number) => (base * (a.width ?? 1)).toFixed(2);
       const sz = a.size ?? 1;
@@ -224,6 +239,12 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     }
   }
   body.push('\\end{groupplot}');
+  // The cycle lines run on between the lanes.
+  layout.panels.forEach((pl, i) => {
+    const gap = cycleGap(layout, i);
+    if (gap > 0) body.push(...itemsToTikz(cycleX.map((x) => cycleLine(x, pl.y - gap, pl.y, th)), outside, colour));
+  });
+  body.push(...itemsToTikz(cycleLabelItems(input.cycles, layout, th), outside, colour));
   for (const b of laneBrackets(input.panels, layout)) {
     // Beside the lane names, which end 5 pt left of the axes.
     const dx = cm(layout.plotX - layout.bracketW);
@@ -238,7 +259,8 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     const cmd = size < 11 ? '\\small' : size < 15 ? '\\large' : size < 20 ? '\\Large' : '\\LARGE';
     const fam = t.font === 'serif' ? '\\rmfamily' : t.font === 'mono' ? '\\ttfamily' : '\\sffamily';
     const style = `${cmd}${fam}${t.bold ? '\\bfseries' : ''}${t.italic ? '\\itshape' : ''}`;
-    body.push(`\\node[above=4pt, anchor=south${t.align === 'left' ? ' west' : ''}, font=${style}] at (group c1r1.north${t.align === 'left' ? ' west' : ''}) {${texLabel(ft)}};`);
+    const above = layout.cycles ? `, yshift=${cm(origin.y - layout.cycles.headTop)}` : '';
+    body.push(`\\node[above=4pt, anchor=south${t.align === 'left' ? ' west' : ''}${above}, font=${style}] at (group c1r1.north${t.align === 'left' ? ' west' : ''}) {${texLabel(ft)}};`);
   }
 
   const defs = [...colours].map(([hex, name]) => `\\definecolor{${name}}{HTML}{${hex}}`);

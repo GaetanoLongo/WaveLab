@@ -5,8 +5,8 @@
 
 import { defaultGenerator } from '../core/model/defaults';
 import { paletteColor } from '../core/model/palette';
-import type { DerivedSignalDef, GeneratorSignalDef, Panel, SignalDef } from '../core/model/project';
-import type { GeneratorKind } from '../core/model/signal-defs';
+import type { DerivedSignalDef, GeneratorSignalDef, Panel, SignalDef, TimingSignalDef } from '../core/model/project';
+import type { GeneratorKind, TimingParams } from '../core/model/signal-defs';
 
 export interface SignalSet {
   signals: SignalDef[];
@@ -42,6 +42,11 @@ export function setBuilder(newId: (prefix: string) => string, colorStart = 0) {
         threshold: 0.5,
         resolution: null,
       };
+      signals.push(d);
+      return d;
+    },
+    timing(name: string, params: TimingParams, delay = 0): TimingSignalDef {
+      const d: TimingSignalDef = { id: newId('s'), name, unit: '', locked: false, style: style(), kind: 'timing', timing: { delay }, ...params };
       signals.push(d);
       return d;
     },

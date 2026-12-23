@@ -285,10 +285,14 @@ stays there until the plateau ends (the next fall through 50 %); not reported if
 - Neighbouring segments with the same state run on without a transition; two bus cells are always separate.
 - **Wave shorthand** (WaveJSON): one character per cycle. `0 1 x z`, `=` or `2` bus cell, `3`–`9` coloured bus
   cell, `.` same again, `p n` clock starting high / low with the edge in mid-cycle, `P N` the same with arrows,
-  `h l H L u d` levels. A `.` after a clock adds a clock cycle. `|` is read as `.` (gap marks are not drawn yet).
-  At most 10 000 cycles.
-- `P`, `N`, `H` and `L` set the *edge arrows* of the lane in this figure, for all its edges of that direction
-  (WaveDrom marks single edges).
+  `h l H L u d` levels. A `.` after a clock adds a clock cycle. `|` goes on like `.` and puts a gap mark in the
+  middle of the cycle. At most 10 000 cycles.
+- `P`, `N`, `H` and `L` put an arrow on the edge that starts their cycle. It belongs to the signal (the segment that
+  starts there; levels only) and is also drawn on an edge from X or a cell and at the very start of the lane, not
+  on an edge from Z. The lane's *Edge arrows* setting marks all edges of one direction in this figure. While
+  it is on, the shorthand shows those edges as `P N H L` too; a typed wave that lacks one of them switches it off and
+  keeps the arrows it has.
+- **Gap marks** are annotations of one lane in one figure: time left out, visual only (the axis is not cut).
 - The shorthand is shown only while every transition lies on the cycle grid (clocks: also in mid-cycle), within
   10⁻⁶ of a cycle. Typing a wave replaces the states; texts, values and own colours stay with the bus
   cells in order, uncertainty (*early*, *late*) with a transition at the same time into the same state.
@@ -296,6 +300,30 @@ stays there until the plateau ends (the next fall through 50 %); not reported if
 - A dragged transition stays between its neighbours. It snaps like a moved signal, and also to the lane's
   own cycles (when snapping to the grid is on). Without a snap it lands on a round number finer than one pixel.
 - *Early*, *late* and the transition width are saved and checked, but not drawn yet.
+
+## Cycle grid
+- `Figure.cycles`: period, time of the first cycle, and texts and numbers above (*head*) and below (*foot*). The
+  dotted lines replace those of the time axis in lanes and are added to the grid of ordinary panels; closer than 4 px
+  they are left out. The time axis stays.
+- *Tick* numbers stand on the cycle lines, *tock* numbers in the cycles; the given number is that of the first cycle.
+  Cycles before the first have no number. *every* n writes the numbers divisible by n. Numbers that would touch
+  are thinned out.
+
+## WaveJSON
+- **Import** reads JSON as WaveDrom's editor accepts it (names without quotes, single quotes, trailing commas,
+  comments); nothing is evaluated. Any error leaves the project unchanged. Cycle 0 is at t = 0.
+- Each lane is a timing signal, levels 0 and 1. `period` multiplies the cycle period. `phase` shifts the lane left by
+  phase / `hscale` cycles: WaveDrom does not widen the phase with `hscale` (measured on the arcs reference image).
+  Otherwise `hscale` is ignored.
+- A named group becomes a shared group (a bracket needs two lanes or more); a group inside a group becomes its own, "Outer · Inner". `{}` is an
+  empty row above the next lane; empty rows at the end are dropped.
+- `_` and `^` in names and cell texts are literal, except in WaveLab markup: braces, a backslash, or one
+  single-character index ("V_a"). `[ ]` in names become `( )`, because brackets delimit names in expressions.
+- **Export** writes the visible timing signals of the figure in cycles of a chosen period. A lane keeps its own
+  period if that is a multiple of half a cycle. Times off the cycles are rounded, to half cycles where the result is a
+  clock, else to whole ones; the dialog gives the largest shift and everything else that is left out.
+- Export → import with the same period gives the same signals for lanes on the grid. Line styles, levels
+  and the start time of the cycle grid are not in the file.
 
 ## CSV import
 Delimiter: the candidate (`,` `;` tab, space) that gives several columns consistently *and* the most fully

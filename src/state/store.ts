@@ -19,6 +19,7 @@ import {
   emptyProject,
   type DerivedSignalDef,
   type Figure,
+  type FigureCycles,
   type GridSettings,
   type LaneStyle,
   gridColumns,
@@ -31,7 +32,7 @@ import {
 } from '../core/model/project';
 import { ExprError, isLogic, nameToken, parseExpr, print, refsOf, splitAssignment, storedRef, type Node } from '../core/expr/parse';
 import type { CycleGrid, GeneratorKind, TimingSegment } from '../core/model/signal-defs';
-import { carryOver, parseWave, rescale, splitData, formatWave } from '../core/io/wavejson';
+import { carryOver, formatWave, gapCycles, parseWave, parseWaveJson, rescale, splitData } from '../core/io/wavejson';
 import { MAX_LABEL, MAX_TIME } from '../core/io/project-file';
 import { clampTransition, mergeEqual, withState } from '../core/signals/timing';
 import { laneSetting } from '../core/plot/lanes';
@@ -45,6 +46,7 @@ import { buildModulation, type ModulationConfig } from './modulation';
 import { buildProtocol, type ProtocolConfig } from './protocols';
 import { buildPwm, type PwmConfig } from './pwm';
 import { buildCsvImport, type CsvImportConfig } from './csvImport';
+import { buildWaveImport, gapMark } from './waveJson';
 import type { CsvTable } from '../core/io/csv';
 import { onBudgetExceeded } from '../core/signals/budget';
 import type { AxisStyle, FigureTitle, StyleOverrides } from '../core/plot/layout';
@@ -247,6 +249,28 @@ function dropLane(fig: Draft<Figure>, signalId: string): void {
   if (Object.keys(fig.lanes).length === 0) delete fig.lanes;
 }
 
+/** Remove the gap marks of a signal: they are part of its lane. */
+function dropGaps(fig: Draft<Figure>, signalId: string): void {
+  if (fig.annotations?.some((a) => a.kind === 'gap' && a.on === signalId)) fig.annotations = fig.annotations.filter((a) => a.kind !== 'gap' || a.on !== signalId);
+}
+
+/** Empty figure that looks like `cur`, with the next free name. */
+function blankFigure(d: Draft<Project>, cur: Figure, id: string): Figure {
+  const names = new Set(d.figures.map((f) => f.name));
+  let n = d.figures.length + 1;
+  while (names.has(`Figure ${n}`)) n++;
+  return {
+    id,
+    name: `Figure ${n}`,
+    mode: cur.mode,
+    panels: [{ id: newId('g'), traces: [], yAxis: { auto: true, min: -1, max: 1, title: '' } }],
+    xAxis: { auto: true, min: 0, max: 0.04, title: 'Time' },
+    stylePreset: cur.stylePreset,
+    showLegend: true,
+    ...(cur.style ? { style: structuredClone(cur.style) } : {}),
+  };
+}
+
 /** Merge lane settings of a signal into a figure. `start` = its setting without an entry. */
 function patchLane(fig: Draft<Figure>, signalId: string, patch: Partial<LaneStyle>, start: LaneStyle): void {
   const next: LaneStyle = { ...(fig.lanes?.[signalId] ?? start), ...patch };
@@ -256,6 +280,28 @@ function patchLane(fig: Draft<Figure>, signalId: string, patch: Partial<LaneStyl
 
 /** Cycle grid of a timing signal; one that has none counts microseconds from its first segment. */
 export const timingGrid = (s: TimingSignalDef): CycleGrid => s.grid ?? { period: 1e-6, origin: s.segments[0]!.t };
+
+/**
+ * Arrows of a lane whose wave was typed, from P N H L. The lane's setting for all edges of a direction stays as long
+ * as the wave has all of those arrows (the edges then need none of their own); otherwise the typed ones replace it.
+ */
+function typedArrows(segments: TimingSegment[], old: readonly TimingSegment[], grid: CycleGrid, all: LaneStyle['arrows']): { segments: TimingSegment[]; all: LaneStyle['arrows'] } {
+  if (!all) return { segments, all };
+  const to = all === 'rise' ? '1' : '0';
+  const from = all === 'rise' ? '0' : '1';
+  const edge = (i: number) => segments[i]!.state === to && segments[i - 1]?.state === from;
+  const whole = (s: TimingSegment) => Math.abs(((s.t - grid.origin) / grid.period) % 1) < 1e-6 || Math.abs(((s.t - grid.origin) / grid.period) % 1) > 1 - 1e-6;
+  if (segments.some((s, i) => edge(i) && whole(s) && !s.arrow)) return { segments, all: undefined };
+  return {
+    all,
+    segments: segments.map((s, i) => {
+      // The start of a clock is written P as well, although the lane's setting draws no arrow there.
+      if (!s.arrow || !(edge(i) || (i === 0 && s.state === to && !old[0]?.arrow))) return s;
+      const { arrow: _a, ...rest } = s;
+      return rest;
+    }),
+  };
+}
 
 /** Largest 1-2-5 number not above x. */
 function step125(x: number): number {
@@ -627,7 +673,8 @@ export const actions = {
 
   /**
    * Replace the states of a timing signal by a wave in WaveJSON shorthand. The bus cells keep their texts
-   * and values in order. Returns a message if the wave cannot be read.
+   * and values in order. "|" sets the gap marks of the lane in this figure, P N H L the arrows of their edges.
+   * Returns a message if the wave cannot be read.
    */
   setWave(id: string, wave: string): string | null {
     const sig = findSignal(get().project, id);
@@ -637,19 +684,22 @@ export const actions = {
     const texts = sig.segments.filter((s) => s.state === 'bus').map((s) => s.label ?? '');
     const w = parseWave(wave, texts, grid);
     if (typeof w === 'string') return w;
-    // Arrows belong to the figure's lane: P, N, H, L set them, and taking the letter away removes them.
-    const p = get().project;
-    const lane = laneSetting(activeFigure(p), id, compiled(sig, p));
-    const had = /[PN]/.test(formatWave(sig, grid, lane?.arrows)?.wave ?? '');
+    const fig = activeFigure(get().project);
+    const lane = laneSetting(fig, id, compiled(sig, get().project));
+    const arrows = typedArrows(carryOver(sig.segments, w.segments, grid.period), sig.segments, grid, lane?.arrows);
+    const gaps = gapCycles(fig.annotations, sig, grid);
     commit((d) => {
       const s = d.signals.find((x) => x.id === id);
       if (s?.kind !== 'timing') return;
-      Object.assign(s, { segments: carryOver(sig.segments, w.segments, grid.period), end: w.end, grid });
-      if (w.arrows !== lane?.arrows && (w.arrows || had)) {
-        patchLane(activeFigure(d), id, { arrows: w.arrows }, { display: w.cells ? 'bus' : 'logic' });
-      }
+      Object.assign(s, { segments: arrows.segments, end: w.end, grid });
+      const f = activeFigure(d);
+      if (arrows.all !== lane?.arrows) patchLane(f, id, { arrows: arrows.all }, { display: w.cells ? 'bus' : 'logic' });
+      // Marks of cycles that still have one stay where they are.
+      const gone = (a: Annotation) => a.kind === 'gap' && a.on === id && !gapCycles([a], sig, grid).some((c) => w.gaps.includes(c));
+      if (f.annotations?.some(gone)) f.annotations = f.annotations.filter((a) => !gone(a));
+      const fresh = w.gaps.filter((c) => !gaps.includes(c));
+      if (fresh.length) (f.annotations ??= []).push(...fresh.map((c) => ({ ...gapMark(sig, grid, c), id: newId('a') })));
     });
-    if (w.gaps) notify('Gap marks “|” are not drawn yet: they are read as “.”.');
     return null;
   },
 
@@ -673,10 +723,19 @@ export const actions = {
     const sig = findSignal(get().project, id);
     if (sig?.kind !== 'timing') return 'Not a timing signal.';
     const grid = timingGrid(sig);
-    const next = formatWave(sig, grid) ? rescale(sig, grid, period) : { segments: sig.segments, end: sig.end };
+    const stretch = !!formatWave(sig, grid);
+    const next = stretch ? rescale(sig, grid, period) : { segments: sig.segments, end: sig.end };
     const err = segmentsError(next.segments, next.end);
     if (err) return err;
-    actions.updateTiming(id, (s) => void Object.assign(s, next, { grid: { ...grid, period } }));
+    if (sig.locked) return `“${sig.name}” is locked — unlock it to edit.`;
+    commit((d) => {
+      const s = d.signals.find((x) => x.id === id);
+      if (s?.kind !== 'timing') return;
+      Object.assign(s, next, { grid: { ...grid, period } });
+      // The gap marks stay in their cycles.
+      const start = s.timing.delay + grid.origin;
+      if (stretch) for (const f of d.figures) for (const a of f.annotations ?? []) if (a.kind === 'gap' && a.on === id) a.t0 = a.t1 = start + ((a.t0 - start) / grid.period) * period;
+    });
     return null;
   },
 
@@ -703,6 +762,16 @@ export const actions = {
     actions.updateTiming(id, (s) => {
       if (!s.segments[index] || s.segments[index]!.state === state) return;
       s.segments = mergeEqual(s.segments.map((g, i) => (i === index ? withState(current(g), state) : g)));
+    });
+  },
+
+  /** Arrowhead on the edge that starts segment `index` (levels only). */
+  setSegmentArrow(id: string, index: number, on: boolean) {
+    actions.updateTiming(id, (s) => {
+      const g = s.segments[index];
+      if (!g || (g.state !== '0' && g.state !== '1')) return;
+      if (on) g.arrow = true;
+      else delete g.arrow;
     });
   },
 
@@ -773,6 +842,7 @@ export const actions = {
       d.signals = d.signals.filter((s) => s.id !== sig.id);
       for (const fig of d.figures) {
         for (const panel of fig.panels) panel.traces = panel.traces.filter((t) => t.signalId !== sig.id);
+        dropGaps(fig, sig.id);
         // Annotations placed on this signal's panel fall back to the first panel.
         for (const a of fig.annotations ?? []) if (a.on === sig.id) a.on = null;
         dropLane(fig, sig.id);
@@ -983,10 +1053,8 @@ export const actions = {
     const cur = activeFigure(get().project);
     const src = from ? get().project.figures.find((f) => f.id === from.figureId) : undefined;
     commit((d) => {
-      const names = new Set(d.figures.map((f) => f.name));
-      let n = d.figures.length + 1;
-      while (names.has(`Figure ${n}`)) n++;
-      let panels: Panel[] = [{ id: newId('g'), traces: [], yAxis: { auto: true, min: -1, max: 1, title: '' } }];
+      const fig = blankFigure(d, cur, id);
+      let { panels } = fig;
       let lanes = src?.lanes;
       if (src) {
         panels = structuredClone(src.panels).map((g) => ({ ...g, id: newId('g') }));
@@ -995,17 +1063,7 @@ export const actions = {
           if (lanes) lanes = Object.fromEntries(Object.entries(lanes).map(([id, l]) => [ids.get(id) ?? id, l]));
         }
       }
-      d.figures.push({
-        id,
-        name: `Figure ${n}`,
-        mode: src ? src.mode : cur.mode,
-        panels,
-        xAxis: { auto: true, min: 0, max: 0.04, title: 'Time' },
-        stylePreset: cur.stylePreset,
-        showLegend: true,
-        ...(cur.style ? { style: structuredClone(cur.style) } : {}),
-        ...(lanes ? { lanes: structuredClone(lanes) } : {}),
-      });
+      d.figures.push({ ...fig, mode: src ? src.mode : cur.mode, panels, ...(lanes ? { lanes: structuredClone(lanes) } : {}) });
     });
     actions.switchFigure(id);
     return id;
@@ -1093,6 +1151,34 @@ export const actions = {
     return null;
   },
 
+  /**
+   * Import a WaveJSON (WaveDrom) text whose cycle lasts `period` seconds into a figure, or a new one (null),
+   * in one undo step. Returns a message if the text cannot be read; then nothing changes.
+   */
+  importWaveJson(text: string, period: number, figureId: string | null): string | null {
+    const doc = parseWaveJson(text);
+    if (typeof doc === 'string') return doc;
+    const built = buildWaveImport(doc, period, newId, get().project.signals.length);
+    if (typeof built === 'string') return built;
+    const notes = [...doc.notes];
+    const target = figureId === null ? undefined : get().project.figures.find((f) => f.id === figureId);
+    if (figureId !== null && !target) return 'That figure no longer exists.';
+    if (target?.cycles && (built.cycles.head || built.cycles.foot || target.cycles.period !== period)) notes.push('The figure keeps the cycle grid it had.');
+    if (target && target.id !== get().activeFigureId) actions.switchFigure(target.id);
+    actions.addSignalSet(built, built.duration, built.annotations, { lanes: built.lanes, cycles: built.cycles, newFigure: !target });
+    if (notes.length) notify(notes.join(' '));
+    return null;
+  },
+
+  /** Cycle grid of the active figure; null removes it. */
+  setCycles(cycles: FigureCycles | null, key?: string) {
+    commit((d) => {
+      const fig = activeFigure(d);
+      if (cycles) fig.cycles = cycles;
+      else delete fig.cycles;
+    }, key);
+  },
+
   /** Create UART / SPI / I²C frames with decoded-field annotations; returns an error message or null. */
   createProtocol(config: ProtocolConfig): string | null {
     const built = buildProtocol(config, newId, get().project.signals.length);
@@ -1102,8 +1188,8 @@ export const actions = {
     return null;
   },
 
-  /** Add a built set of signals and groups to the active figure (stacked), in one undo step. */
-  addSignalSet(built: SignalSet, span: number, annotations: Array<Omit<Annotation, 'id'>> = []): void {
+  /** Add a built set of signals and groups to the active figure (stacked) or a new one, in one undo step. */
+  addSignalSet(built: SignalSet, span: number, annotations: Array<Omit<Annotation, 'id'>> = [], extra: { lanes?: Record<string, LaneStyle>; cycles?: FigureCycles; newFigure?: boolean } = {}): void {
     const p = get().project;
     // Unique names: a set may be created several times.
     const names = new Set(p.signals.map((s) => s.name));
@@ -1113,15 +1199,21 @@ export const actions = {
       sig.name = n;
       names.add(n);
     }
+    const figureId = extra.newFigure ? newId('f') : get().activeFigureId;
+    const cur = activeFigure(p);
     commit((d) => {
       d.signals.push(...built.signals);
-      const fig = activeFigure(d);
+      if (extra.newFigure) d.figures.push(blankFigure(d, cur, figureId));
+      const fig = activeFigure(d, figureId);
+      if (extra.lanes && Object.keys(extra.lanes).length) fig.lanes = { ...fig.lanes, ...extra.lanes };
+      if (extra.cycles) fig.cycles ??= extra.cycles;
       // Replace an empty default group, otherwise append.
       if (fig.panels.length === 1 && fig.panels[0]!.traces.length === 0) fig.panels = built.groups;
       else fig.panels.push(...built.groups);
       fig.mode = 'stacked';
       if (annotations.length) (fig.annotations ??= []).push(...annotations.map((a) => ({ ...a, id: newId('a') })));
     });
+    if (extra.newFigure) actions.switchFigure(figureId);
     set({ selectedId: built.signals[built.signals.length - 1]!.id });
     actions.setXRange([0, span]);
   },
@@ -1210,6 +1302,7 @@ export const actions = {
     commit((d) => {
       for (const g of activeFigure(d).panels) g.traces = g.traces.filter((t) => t.signalId !== signalId);
       dropLane(activeFigure(d), signalId);
+      dropGaps(activeFigure(d), signalId);
     });
     if (get().selectedId === signalId) set({ selectedId: null });
   },

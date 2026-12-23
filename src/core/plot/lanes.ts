@@ -64,6 +64,8 @@ export interface LaneRun {
   value?: number;
   label?: string;
   fill?: string;
+  /** Timing signals: arrowhead on the edge at t0. */
+  arrow?: true;
 }
 
 const MAX_LANE_FEATURES = 20_000;
@@ -143,6 +145,7 @@ function writtenRuns(states: NonNullable<SignalEval['states']>, t0: number, t1: 
       ...(s.value !== undefined ? { value: s.value } : {}),
       ...(s.label !== undefined ? { label: s.label } : {}),
       ...(s.fill !== undefined ? { fill: s.fill } : {}),
+      ...(s.arrow && s.t0 >= t0 ? { arrow: true as const } : {}),
     });
   }
   if (end < t1) push({ t0: end, t1, state: 'none' });
@@ -280,6 +283,24 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
     return dir < 0 ? [x + h, bottom, x, mid, x + h, top] : [x - h, top, x, mid, x - h, bottom];
   };
 
+  /** Arrowhead on the edge into level run `i`: its own, or that of all edges of the direction. */
+  const edgeArrow = (i: number) => {
+    const r = runs[i]!;
+    const prev = runs[i - 1];
+    const all = (lane.arrows === 'rise' && prev?.state === '0' && r.state === '1') || (lane.arrows === 'fall' && prev?.state === '1' && r.state === '0');
+    if ((!r.arrow && !all) || r.state === 'z' || prev?.state === 'dense') return;
+    // Without a neighbour the lane begins here, at the left end of the view.
+    const starts = !prev || prev.state === 'none';
+    const x = prev ? xs[i]! : d.x(r.t0);
+    const s = Math.min(4.5, (bottom - top) * 0.25);
+    // Left out where the edges are too close together to tell the arrows apart.
+    if (Math.min(starts ? Infinity : x - xs[i - 1]!, xs[i + 1]! - x) <= 2.2 * s || x < d.left - 0.01 || x > d.right + 0.01) return;
+    if (starts) wave.push([x, bottom, x, top]);
+    const up = r.state === '1' ? -1 : 1;
+    const y = prev?.state === 'z' ? (mid + level(r)) / 2 : mid;
+    arrows.push({ type: 'poly', points: [x, y + up * s, x + s * 0.75, y - up * s, x - s * 0.75, y - up * s], fill: d.color, dataId });
+  };
+
   runs.forEach((r, i) => {
     if (r.state === 'none') return;
     const xl = xs[i]!;
@@ -293,14 +314,8 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
       if (!next || !isLevel(next)) {
         wave.push(line);
         line = [];
-      } else if ((lane.arrows === 'rise' && r.state === '0' && next.state === '1') || (lane.arrows === 'fall' && r.state === '1' && next.state === '0')) {
-        const s = Math.min(4.5, (bottom - top) * 0.25);
-        // Left out where the edges are too close together to tell the arrows apart.
-        if (Math.min(xr - xl, xs[i + 2]! - xr) > 2.2 * s && xr > d.left - s && xr < d.right + s) {
-          const up = lane.arrows === 'rise' ? -1 : 1;
-          arrows.push({ type: 'poly', points: [xr, mid + up * s, xr + s * 0.75, mid - up * s, xr - s * 0.75, mid - up * s], fill: d.color, clipId, dataId });
-        }
       }
+      edgeArrow(i);
       return;
     }
     const points = [...side(xl, hl, runs[i - 1], -1), ...side(xr, hr, runs[i + 1], 1)];

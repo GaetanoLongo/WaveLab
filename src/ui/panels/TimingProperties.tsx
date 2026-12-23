@@ -1,7 +1,7 @@
 /** Properties of a timing signal: wave shorthand, cell texts, cycle period and the table of segments. */
 
 import { Fragment, useState } from 'react';
-import { formatWave, joinData } from '../../core/io/wavejson';
+import { formatWave, gapCycles, joinData } from '../../core/io/wavejson';
 import type { TimingSignalDef } from '../../core/model/project';
 import type { TimingSegment } from '../../core/model/signal-defs';
 import { laneSetting } from '../../core/plot/lanes';
@@ -23,11 +23,12 @@ const accepted = (error: string | null): boolean => {
 
 export function TimingProperties({ sig }: { sig: TimingSignalDef }) {
   const project = useEditor((s) => s.project);
-  const lane = laneSetting(useActiveFigure(), sig.id, compiled(sig, project));
+  const fig = useActiveFigure();
+  const lane = laneSetting(fig, sig.id, compiled(sig, project));
   const updAny: UpdAny = (recipe, key) => actions.updateSignal(sig.id, recipe, key);
   const dis = sig.locked;
   const grid = timingGrid(sig);
-  const short = formatWave(sig, grid, lane?.arrows);
+  const short = formatWave(sig, grid, lane?.arrows, gapCycles(fig.annotations, sig, grid));
   const cells = sig.segments.filter((s) => s.state === 'bus');
 
   return (
@@ -43,7 +44,7 @@ export function TimingProperties({ sig }: { sig: TimingSignalDef }) {
           <TextField
             label="Wave"
             value={short?.wave ?? ''}
-            title="WaveJSON shorthand, one character per cycle: 0 1 x z, = or 2–9 bus cell (3–9 coloured), . same again, p n clock (P N with arrows)"
+            title="WaveJSON shorthand, one character per cycle: 0 1 x z, = or 2–9 bus cell (3–9 coloured), . same again, | same again with a gap mark, p n clock; P N H L: clock, 1 and 0 with an arrow on the edge"
             validate={(v) => accepted(actions.setWave(sig.id, v))}
             onCommit={() => {}}
           />
@@ -152,7 +153,7 @@ function SegmentTable({ sig, disabled }: { sig: TimingSignalDef; disabled: boole
                 </td>
                 <td>{s.state === 'bus' && <TextField label="" value={s.label ?? ''} allowEmpty onCommit={(v) => actions.setSegmentLabel(sig.id, i, v)} />}</td>
                 <td>
-                  <button className="icon" aria-label={`Details of segment ${i + 1}`} aria-expanded={open.has(i)} title="Value and uncertainty" onClick={() => toggle(i)}>
+                  <button className="icon" aria-label={`Details of segment ${i + 1}`} aria-expanded={open.has(i)} title="Edge arrow or value, and uncertainty" onClick={() => toggle(i)}>
                     {open.has(i) ? '▴' : '▾'}
                   </button>
                   <button className="icon" aria-label={`Remove segment ${i + 1}`} disabled={disabled || segments.length <= 1} onClick={() => set(segments.filter((_, j) => j !== i))}>
@@ -164,6 +165,12 @@ function SegmentTable({ sig, disabled }: { sig: TimingSignalDef; disabled: boole
                 <tr className="details">
                   <td colSpan={4}>
                     <div>
+                      {(s.state === '0' || s.state === '1') && (
+                        <label className="check" title="Arrowhead on the edge that starts this segment">
+                          <input type="checkbox" checked={!!s.arrow} onChange={(e) => actions.setSegmentArrow(sig.id, i, e.target.checked)} />
+                          Edge arrow
+                        </label>
+                      )}
                       {s.state === 'bus' && (
                         <TextField
                           label="Value"

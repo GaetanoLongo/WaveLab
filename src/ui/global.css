@@ -521,3 +521,13 @@ table.harmonics td { padding: 2px 6px; border-bottom: 1px solid var(--panel-2); 
 .csv-preview { border-collapse: collapse; font-size: 11px; width: 100%; }
 .csv-preview th, .csv-preview td { border: 1px solid var(--border); padding: 2px 6px; text-align: right; white-space: nowrap; }
 .csv-preview th { background: var(--panel-2); font-weight: 600; max-width: 110px; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- WaveJSON ---------- */
+.wavejson-dialog { width: min(640px, 100%); }
+.wavejson-dialog .modal-body { display: flex; flex-direction: column; gap: 8px; }
+.wavejson-dialog textarea, .preview pre { font: 12px/1.5 "JetBrains Mono", Menlo, Consolas, monospace; }
+.wavejson-dialog textarea {
+  width: 100%; box-sizing: border-box; resize: vertical; padding: 8px; color: inherit;
+  background: var(--panel-2); border: 1px solid var(--border); border-radius: 6px;
+}
+.preview pre { align-self: stretch; width: 100%; margin: 0; max-height: 60vh; overflow: auto; }

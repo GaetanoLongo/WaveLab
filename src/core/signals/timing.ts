@@ -18,7 +18,7 @@ export function compileTiming(def: TimingParams & { timing: { delay: number } })
     // Two starts can fall on the same number far from zero: the earlier segment has no length left.
     if (!(t1 > t0)) return;
     const { state, value, label, fill } = s;
-    states.push({ t0, t1, state, index, ...(state === 'bus' ? { value, label, fill } : {}) });
+    states.push({ t0, t1, state, index, ...(state === 'bus' ? { value, label, fill } : s.arrow ? { arrow: true } : {}) });
   });
   const n = states.length;
   if (n === 0) return { value: () => NaN, features: () => ({ features: [], truncated: false }) };
@@ -100,9 +100,10 @@ export function mergeEqual(segments: readonly TimingSegment[]): TimingSegment[] 
   return segments.filter((s, i) => i === 0 || changes(segments[i - 1]!, s));
 }
 
-/** Segment with another state; text, value and colour belong to bus cells only. */
+/** Segment with another state; text, value and colour belong to bus cells only, an edge arrow to levels. */
 export function withState(s: TimingSegment, state: TimingSegment['state']): TimingSegment {
-  if (state === 'bus') return { ...s, state };
-  const { label: _l, value: _v, fill: _f, ...rest } = s;
-  return { ...rest, state };
+  const { arrow, ...cell } = s;
+  if (state === 'bus') return { ...cell, state };
+  const { label: _l, value: _v, fill: _f, ...rest } = cell;
+  return { ...rest, state, ...(arrow && (state === '0' || state === '1') ? { arrow } : {}) };
 }

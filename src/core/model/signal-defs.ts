@@ -222,6 +222,8 @@ export interface TimingSegment {
   value?: number;
   /** Bus cell fill: a WaveJSON colour digit '3' … '9' or #rrggbb. Absent: not coloured. */
   fill?: string;
+  /** Levels only: arrowhead on the edge that starts this segment (WaveDrom P, N, H, L). */
+  arrow?: true;
   /** The transition INTO this segment may happen anywhere in [t − early, t + late] (stored, not drawn yet). */
   early?: number;
   late?: number;

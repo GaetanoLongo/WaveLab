@@ -163,10 +163,13 @@ To **write** a timing diagram, choose **Timing lane** in the toolbox. Besides 0 
 high-impedance (Z) stretches and bus cells with any text:
 
 - **Wave** takes the WaveDrom shorthand, one character per cycle: `x.=.3.0z1.`, or `P.......` for a clock with
-  arrows. **Data** holds the cell texts (`D_{0} D_{1}`), and the **Segments** table the exact times.
+  an arrow on every edge; `|` marks a gap where time is left out. **Data** holds the cell texts (`D_{0} D_{1}`), and the **Segments** table the exact times.
 - In the plot, **drag a transition** to move it (it snaps to the cycles and to the edges of the other signals;
   hold Alt to switch snapping off), **double-click a bus cell** to change its text, and **right-click a stretch**
   to set its state.
+- **Import WaveJSON…** in the toolbox reads a whole diagram written for WaveDrom: lanes, groups, gaps and cycle numbers.
+  Give the duration of one cycle. The *Export* dialog writes the lanes of a figure back as **WaveJSON**.
+- *Figure settings → Clock cycles* draws a cycle grid with numbers and a caption above or below the plots.
 - Expressions, measurements and overlay plots use its numeric values: the low and high level, and the value given
   to a bus cell. X and Z are undefined.
 
@@ -204,6 +207,7 @@ would collide, the app moves or shortens its own labels rather than printing tex
 | SVG | vector graphics with editable text |
 | PDF | vector, with the font embedded; figure size, A4, A3, Letter or a custom page |
 | CSV | the visible signals as numbers, optionally with exact edge times |
+| WaveJSON | the timing lanes of the figure as text for WaveDrom; times off the cycles are rounded, with a warning |
 | TikZ | pgfplots source for LaTeX (a standalone document or a snippet), typeset in your document's own font |
 
 **Copy** puts the result on the clipboard (PNG as an image, the text formats as text). Cursors can be included,

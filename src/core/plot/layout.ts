@@ -11,7 +11,8 @@ import { formatSI } from '../units/si';
 import { estimateWidth, plainText } from './mathtext';
 import { logTicks, niceTicks } from './ticks';
 import { autoYRange } from './viewport';
-import type { Annotation, LaneStyle } from '../model/project';
+import type { Annotation, FigureCycles, LaneStyle } from '../model/project';
+import { cycleBands, cycleLabelItems, cycleLine, cycleLines } from './cycles';
 import { drawAnnotations, resolveAnnotations } from './annotations';
 import { beginFrame, budgeted, endFrame } from '../signals/budget';
 import { BUS_FILLS, cellColor, laneHeight, laneInset, laneItems, laneLevels, laneRuns } from './lanes';
@@ -264,6 +265,8 @@ export interface FigureInput {
   annotations?: Annotation[];
   /** Title above all panels. */
   title?: FigureTitle;
+  /** Clock cycles over the time axis. */
+  cycles?: FigureCycles;
   /** Annotation drawn highlighted (screen only). */
   selectedAnnotation?: string | null;
 }
@@ -291,6 +294,8 @@ export interface FigureLayout {
   panels: PanelLayout[];
   /** Width of the column at the far left that holds the group brackets (0 without them). */
   bracketW: number;
+  /** Top of the bands with the cycle numbers above and below the panels, and the height of the lower one. */
+  cycles?: { headTop: number; footTop: number; foot: number };
 }
 
 export const MARGIN = { left: 76, right: 16, top: 12, bottom: 46 };
@@ -438,7 +443,7 @@ function laneExtent(p: PanelInput, input: FigureInput) {
   let above = 0;
   let below = 0;
   for (const a of input.annotations ?? []) {
-    if (a.on !== tr.id) continue;
+    if (a.on !== tr.id || a.kind === 'gap') continue;
     const size = fs * (a.size ?? 1);
     // A time dimension has its label above the line; the others are centred on their points.
     const up = a.kind === 'dim-t' ? size * 1.15 + 4 : size * 0.6;
@@ -447,16 +452,29 @@ function laneExtent(p: PanelInput, input: FigureInput) {
   }
   above = Math.min(above, 2 * base);
   below = Math.min(below, 2 * base);
-  return { h: base + above + below, top: inset + above, bottom: inset + below, lo, hi };
+  return { h: base + above + below, top: inset + above, bottom: inset + below, lo, hi, space: (tr.lane!.space ?? 0) * (base + laneGap(fs)) };
 }
 
 /** Room (px) that the lanes of a figure need, with the gaps around them (0 without lanes): for the minimum height on screen. */
 export function lanesHeight(panels: PanelInput[], theme: PlotTheme, annotations?: Annotation[]): number {
   const input = { panels, theme, annotations } as FigureInput;
-  return panels.reduce((a, p) => a + (p.lane ? laneExtent(p, input).h + laneGap(theme.fontSize) : 0), 0);
+  return panels.reduce((a, p) => {
+    if (!p.lane) return a;
+    const { h, space } = laneExtent(p, input);
+    return a + h + space + laneGap(theme.fontSize);
+  }, 0);
 }
 
 export function computeLayout(input: FigureInput): FigureLayout {
+  const { head, foot } = cycleBands(input.cycles, input.theme.fontSize);
+  const layout = panelLayout(input, head, foot);
+  if (!input.cycles) return layout;
+  const last = layout.panels[layout.panels.length - 1]!;
+  return { ...layout, cycles: { headTop: marginsFor(input.theme).top + figureTitleBand(input.title, input.theme), footTop: last.y + last.h, foot } };
+}
+
+/** `head`, `foot`: height of the bands to leave free above and below the panels. */
+function panelLayout(input: FigureInput, head: number, foot: number): FigureLayout {
   const { width, height } = input;
   const th = input.theme;
   const widest = Math.max(0, ...input.panels.map((p) => {
@@ -465,7 +483,8 @@ export function computeLayout(input: FigureInput): FigureLayout {
   }));
   const outside = th.legend === 'outside-right' && widest > 0 ? widest + 12 : 0;
   const M = marginsFor(th, outside);
-  M.top += figureTitleBand(input.title, th);
+  M.top += figureTitleBand(input.title, th) + head;
+  M.bottom += foot;
   // Lane names stand upright in the left margin, which grows (up to a quarter of the figure) to hold them.
   const lanes = input.panels.map((p) => (p.lane ? laneExtent(p, input) : null));
   const hasLanes = lanes.some(Boolean);
@@ -520,7 +539,7 @@ function laneLayout(
   const gaps = lanes.map((l, i) => (i === 0 ? 0 : l && lanes[i - 1] ? Math.min(gap, laneGap(input.theme.fontSize)) : gap));
   const sum = (a: number[]) => a.reduce((x, y) => x + y, 0);
   const avail = Math.max(4 * lanes.length, height - m.top - m.bottom - sum(gaps) - sum(bands));
-  const wanted = sum(lanes.map((l) => l?.h ?? 0));
+  const wanted = sum(lanes.map((l) => (l ? l.h + l.space : 0)));
   const plain = lanes.filter((l) => !l).length;
   // Too little height: ordinary panels keep at least their even share (up to 40 px), and the lanes shrink.
   const h = plain ? Math.max((avail - wanted) / plain, Math.min(40, avail / lanes.length)) : 0;
@@ -535,6 +554,7 @@ function laneLayout(
       return { ...base, h, ...verticalRange(p, input) };
     }
     const lh = l.h * scale;
+    base.y = y += l.space * scale;
     y += lh;
     const top = l.top * scale;
     const bottom = l.bottom * scale;
@@ -641,13 +661,18 @@ function buildFigureInner(input: FigureInput): { scene: Scene; layout: FigureLay
   const touches = (r: { x0: number; x1: number; y0: number; y1: number }) =>
     placedTicks.some((p) => r.x0 < p.x1 - 0.5 && p.x0 < r.x1 - 0.5 && r.y0 < p.y1 - 0.5 && p.y0 < r.y1 - 0.5);
 
+  const cycleX = cycleLines(input.cycles, layout);
+  const cycleLabels = cycleLabelItems(input.cycles, layout, th);
+  for (const c of cycleLabels) placedTicks.push(textRect(c.x, c.y, c.text, c.size, c.anchor, c.baseline));
+  const footBand = layout.cycles?.foot ?? 0;
+
   // The time labels under the last panel are reserved first: where the lowest value label of the
   // last panel would touch the first time label (corner), the value label yields.
   const lastPanel = layout.panels[layout.panels.length - 1];
   const xLabelOk = new Set<number>();
   if (lastPanel) {
     xt.major.forEach((t, i) => {
-      const rect = textRect(tToPx(layout, t), lastPanel.y + lastPanel.h + 6, xt.labels[i]!, fs * 0.92, 'middle', 'top');
+      const rect = textRect(tToPx(layout, t), lastPanel.y + lastPanel.h + footBand + 6, xt.labels[i]!, fs * 0.92, 'middle', 'top');
       if (touches(rect)) return;
       placedTicks.push(rect);
       xLabelOk.add(i);
@@ -661,7 +686,7 @@ function buildFigureInner(input: FigureInput): { scene: Scene; layout: FigureLay
       items.push({
         type: 'text',
         x: tToPx(layout, t),
-        y: pl.y + pl.h + 6,
+        y: pl.y + pl.h + footBand + 6,
         text: xt.labels[i]!,
         size: fs * 0.92,
         fill: th.mutedText,
@@ -673,7 +698,7 @@ function buildFigureInner(input: FigureInput): { scene: Scene; layout: FigureLay
       type: 'text',
       x: pl.x + pl.w / 2,
       // A figure with only lanes does not fill its height: the title follows the last lane.
-      y: pl.lane ? Math.min(input.height - 8, pl.y + pl.h + fs * 2 + 14) : input.height - 8,
+      y: pl.lane ? Math.min(input.height - 8, pl.y + pl.h + footBand + fs * 2 + 14) : input.height - 8,
       text: xs?.title?.trim() ? xs.title : `${input.xTitle} (${xt.unitLabel})`,
       size: fs,
       fill: th.text,
@@ -692,8 +717,11 @@ function buildFigureInner(input: FigureInput): { scene: Scene; layout: FigureLay
     items.push({ type: 'rect', x: pl.x, y: pl.y, w: pl.w, h: pl.h, fill: th.plotBackground });
 
     if (pl.lane) {
-      for (const t of th.gridMinorOpacity > 0 ? xt.minor : []) items.push(timeLine(layout, pl, t, th.gridMinor, th.gridMinorOpacity));
-      for (const t of xt.major) items.push(timeLine(layout, pl, t, th.gridMajor, th.gridMajorOpacity));
+      if (cycleX.length) for (const x of cycleX) items.push(cycleLine(x, pl.y - cycleGap(layout, idx), pl.y + pl.h, th));
+      else {
+        for (const t of th.gridMinorOpacity > 0 ? xt.minor : []) items.push(timeLine(layout, pl, t, th.gridMinor, th.gridMinorOpacity));
+        for (const t of xt.major) items.push(timeLine(layout, pl, t, th.gridMajor, th.gridMajorOpacity));
+      }
       items.push(...laneScene(traces[0]!, pl, layout, th, clipId));
       const name = laneName(pin?.title ?? '', pl, layout, fs);
       if (name) items.push({ type: 'text', x: pl.x - 8, y: (pl.lane.top + pl.lane.bottom) / 2, text: name.text, size: name.size, fill: th.text, anchor: 'end', baseline: 'middle' });
@@ -729,6 +757,7 @@ function buildFigureInner(input: FigureInput): { scene: Scene; layout: FigureLay
     }
     for (const t of xt.major) vline(t, th.gridMajor, th.gridMajorOpacity);
     for (const v of yt.major) hline(v, th.gridMajor, th.gridMajorOpacity);
+    for (const x of cycleX) items.push(cycleLine(x, pl.y, pl.y + pl.h, th));
     if (pl.yRange[0] < 0 && pl.yRange[1] > 0) hline(0, th.axisColor, 0.55, 1);
 
     // Traces.
@@ -886,6 +915,8 @@ function buildFigureInner(input: FigureInput): { scene: Scene; layout: FigureLay
     if (name) items.push({ type: 'text', x: x - fs * 0.85, y: (b.top + b.bottom) / 2, text: name.text, size: name.size, fill: th.text, anchor: 'middle', baseline: 'middle', rotate: -90 });
   }
 
+  items.push(...cycleLabels);
+
   if (input.title?.text.trim()) {
     const ti = input.title;
     const size = figureTitleSize(ti, th);
@@ -925,6 +956,13 @@ const timeLine = (l: FigureLayout, pl: PanelLayout, t: number, stroke: string, o
   const x = tToPx(l, t);
   return { type: 'line', x1: x, y1: pl.y, x2: x, y2: pl.y + pl.h, stroke, width: 1, opacity };
 };
+
+/** Free space (px) above lane `idx`, which the cycle lines cross: up to the lane before, or its empty rows. */
+export function cycleGap(l: FigureLayout, idx: number): number {
+  const pl = l.panels[idx]!;
+  const before = l.panels[idx - 1];
+  return !pl.lane || (before && !before.lane) ? 0 : pl.y - (before ? before.y + before.h : pl.y);
+}
 
 /** Name of a lane, fitted to the left margin. */
 export function laneName(name: string, pl: PanelLayout, l: FigureLayout, fs: number) {

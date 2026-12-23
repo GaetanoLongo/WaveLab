@@ -14,7 +14,9 @@ import {
   autoAxis,
   SCHEMA_VERSION,
   type Annotation,
+  type CycleLabels,
   type Figure,
+  type FigureCycles,
   type LaneStyle,
   type LineDash,
   type Project,
@@ -294,6 +296,7 @@ function readTimingSignal(s: Record<string, unknown>, path: string): SignalDef {
       out.fill = str(g.fill, `${p}.fill`);
       if (!/^([3-9]|#[0-9a-fA-F]{6})$/.test(out.fill)) throw new ProjectFileError(`${p}.fill must be a digit from 3 to 9 or a #RRGGBB colour.`);
     }
+    if (g.arrow !== undefined && bool(g.arrow, `${p}.arrow`) && (out.state === '0' || out.state === '1')) out.arrow = true;
     if (g.early !== undefined) out.early = span(g.early, `${p}.early`);
     if (g.late !== undefined) out.late = span(g.late, `${p}.late`);
     return out;
@@ -434,6 +437,7 @@ function readFigure(v: unknown, path: string, ids: Set<string>): Figure {
     ...(f.annotations !== undefined ? { annotations: readAnnotations(f.annotations, `${path}.annotations`, ids) } : {}),
     ...(f.title !== undefined ? { title: readTitle(f.title, `${path}.title`) } : {}),
     ...(f.lanes !== undefined ? { lanes: readLanes(f.lanes, `${path}.lanes`, seen) } : {}),
+    ...(f.cycles !== undefined ? { cycles: readCycles(f.cycles, `${path}.cycles`) } : {}),
   };
 }
 
@@ -490,11 +494,11 @@ function obj(v: unknown, path: string): Record<string, unknown> {
   return v as Record<string, unknown>;
 }
 
-const ANNOTATION_KINDS = ['text', 'arrow', 'dim-t', 'dim-y'];
+const ANNOTATION_KINDS = ['text', 'arrow', 'dim-t', 'dim-y', 'gap'];
 
 function readAnnotations(v: unknown, path: string, ids: Set<string>): Annotation[] {
   const seen = new Set<string>();
-  return arr(v, path).map((a, i) => {
+  const list = arr(v, path).map((a, i): Annotation => {
     const p = `${path}[${i}]`;
     const o = obj(a, p);
     const id = str(o.id, `${p}.id`);
@@ -519,6 +523,8 @@ function readAnnotations(v: unknown, path: string, ids: Set<string>): Annotation
       ...(o.size !== undefined && o.size !== null ? { size: Math.min(8, Math.max(0.3, num(o.size, `${p}.size`))) } : {}),
     };
   });
+  // A gap mark belongs to its lane.
+  return list.filter((a) => a.kind !== 'gap' || a.on !== null);
 }
 
 function arr(v: unknown, path: string): unknown[] {
@@ -630,6 +636,33 @@ function readTitle(v: unknown, path: string): FigureTitle {
   return out;
 }
 
+/** Most empty rows above a lane. */
+export const MAX_SPACE = 50;
+
+function readCycles(v: unknown, path: string): FigureCycles {
+  const c = obj(v, path);
+  const period = time(c.period, `${path}.period`);
+  if (!(period > 0)) throw new ProjectFileError(`${path}.period must be positive.`);
+  const labels = (x: unknown, p: string): CycleLabels => {
+    const l = obj(x, p);
+    const whole = (k: 'tick' | 'tock' | 'every') => {
+      const n = num(l[k], `${p}.${k}`);
+      if (!Number.isInteger(n) || (k === 'every' && n < 1)) throw new ProjectFileError(`${p}.${k} must be a ${k === 'every' ? 'positive ' : ''}whole number.`);
+      return n;
+    };
+    const out: CycleLabels = {};
+    if (l.text !== undefined) out.text = str(l.text, `${p}.text`);
+    for (const k of ['tick', 'tock', 'every'] as const) if (l[k] !== undefined) out[k] = whole(k);
+    return out;
+  };
+  return {
+    period,
+    origin: time(c.origin, `${path}.origin`),
+    ...(c.head !== undefined ? { head: labels(c.head, `${path}.head`) } : {}),
+    ...(c.foot !== undefined ? { foot: labels(c.foot, `${path}.foot`) } : {}),
+  };
+}
+
 /** Timing lanes by signal id; entries of signals that are not in the figure are dropped. */
 function readLanes(v: unknown, path: string, shown: Set<string>): Record<string, LaneStyle> {
   const out: Array<[string, LaneStyle]> = [];
@@ -647,6 +680,11 @@ function readLanes(v: unknown, path: string, shown: Set<string>): Record<string,
     if (l.arrows !== undefined) {
       if (l.arrows !== 'rise' && l.arrows !== 'fall') throw new ProjectFileError(`${p}.arrows must be "rise" or "fall".`);
       lane.arrows = l.arrows;
+    }
+    if (l.space !== undefined) {
+      const space = num(l.space, `${p}.space`);
+      if (!Number.isInteger(space) || space < 0 || space > MAX_SPACE) throw new ProjectFileError(`${p}.space must be a whole number from 0 to ${MAX_SPACE}.`);
+      if (space > 0) lane.space = space;
     }
     out.push([id, lane]);
   }

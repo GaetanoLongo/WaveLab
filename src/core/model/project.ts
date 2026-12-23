@@ -6,7 +6,7 @@
  *  - Stacked mode  = several panels, one trace each, all sharing the figure's time axis.
  */
 
-import type { GeneratorDef, TimingParams } from './signal-defs';
+import type { CycleGrid, GeneratorDef, TimingParams } from './signal-defs';
 import type { AxisStyle, FigureTitle, StyleOverrides } from '../plot/layout';
 
 export const SCHEMA_VERSION = 1;
@@ -88,11 +88,12 @@ export interface Panel {
  *  - arrow: from (t0, y0) to (t1, y1), optional `text` at the tail
  *  - dim-t: horizontal dimension between t0 and t1 at height y0 (label: Δt unless `text`)
  *  - dim-y: vertical dimension between y0 and y1 at time t0 (label: ΔV / Δy unless `text`)
+ *  - gap:   two slanted strokes across the timing lane of `on` at t0 (time left out; visual only)
  * `on` = signal whose panel (and vertical units) the annotation uses; null = first panel.
  */
 export interface Annotation {
   id: string;
-  kind: 'text' | 'arrow' | 'dim-t' | 'dim-y';
+  kind: 'text' | 'arrow' | 'dim-t' | 'dim-y' | 'gap';
   on: string | null;
   t0: number;
   y0: number;
@@ -113,8 +114,27 @@ export interface LaneStyle {
   busFormat?: 'hex' | 'dec' | 'bin' | 'si';
   /** Logic lanes: values ≥ threshold are 1. Absent: midpoint of the signal's range. */
   threshold?: number;
-  /** Clock-style arrowheads on the rising or falling edges. */
+  /** Clock-style arrowheads on all rising or falling edges (timing signals can also mark single edges). */
   arrows?: 'rise' | 'fall';
+  /** Empty rows above the lane. */
+  space?: number;
+}
+
+/** Numbers and text above or below the plots, counting the cycles of a grid. */
+export interface CycleLabels {
+  text?: string;
+  /** Number of the first cycle start; the numbers stand on the cycle lines. */
+  tick?: number;
+  /** Number of the first cycle; the numbers stand in the middle of the cycles. */
+  tock?: number;
+  /** Write only every n-th number. */
+  every?: number;
+}
+
+/** Clock cycles drawn over the time axis: dotted lines, and numbers from `origin` on. */
+export interface FigureCycles extends CycleGrid {
+  head?: CycleLabels;
+  foot?: CycleLabels;
 }
 
 export interface Figure {
@@ -137,6 +157,8 @@ export interface Figure {
   title?: FigureTitle;
   /** Timing lanes by signal id, used in stacked mode. Absent entry: ordinary trace, or a lane for timing signals. */
   lanes?: Record<string, LaneStyle>;
+  /** Cycle grid (global time). In lanes its lines replace those of the time axis. */
+  cycles?: FigureCycles;
 }
 
 /** Measurement cursors: two time cursors (all panels) and two level cursors (target's panel). */

@@ -222,6 +222,18 @@ describe('lanes of timing signals', () => {
     expect(items.filter((i): i is ScenePoly => i.type === 'poly').map((i) => i.points[0])).toEqual([60]);
   });
 
+  it('put an arrow on a single edge, also on the first one of the lane and on edges from X or a cell', () => {
+    const heads = (runs: LaneRun[], lane = LOGIC) => draw(runs, lane).filter((i): i is ScenePoly => i.type === 'poly' && i.points.length === 6).map((i) => [i.points[0], i.points[1]! < i.points[3]! ? 'up' : 'down']);
+    expect(heads([{ t0: 0, t1: 30, state: '1', arrow: true }, { t0: 30, t1: 60, state: '0', arrow: true }, { t0: 60, t1: 100, state: '1' }])).toEqual([[0, 'up'], [30, 'down']]);
+    expect(heads([{ t0: 0, t1: 30, state: 'none' }, { t0: 30, t1: 60, state: '0', arrow: true }, { t0: 60, t1: 100, state: '1', arrow: true }], { ...LOGIC, arrows: 'rise' })).toEqual([[30, 'down'], [60, 'up']]);
+    // Too close to the next edge to be read.
+    expect(heads([{ t0: 0, t1: 30, state: '0' }, { t0: 30, t1: 34, state: '1', arrow: true }, { t0: 34, t1: 100, state: '0' }])).toEqual([]);
+    const s = timing([{ t: 0, state: '0' }, { t: 2, state: '1', arrow: true }], 4);
+    expect(laneRuns(s, LOGIC, 0.5, 1, 4).map((r) => !!r.arrow)).toEqual([false, true]);
+    // The edge is out of view.
+    expect(laneRuns(s, LOGIC, 0.5, 3, 4).map((r) => !!r.arrow)).toEqual([false]);
+  });
+
   it('cut a long text without cutting its markup', () => {
     expect(cellLabel('D_{0}', 100, 11)).toBe('D_{0}');
     const cut = cellLabel('address_{long} value', 40, 11);
@@ -301,6 +313,58 @@ describe('figures with lanes', () => {
     expect(yToPx(p, 6.25) - 12 - 4).toBeGreaterThanOrEqual(p.y - 1);
     expect(p.lane!.bottom - p.lane!.top).toBeCloseTo(of([]).lane!.bottom - of([]).lane!.top, 9);
     expect(yToPx(of([{ ...dim, y0: -3, y1: -3 }]), -3)).toBeLessThan(p.y + 100);
+  });
+
+  it('leaves empty rows above a lane, and shrinks them with the lanes in a low figure', () => {
+    const of = (space: number, height = 500) => computeLayout(figure([{ id: 'x', traces: [trace('g', gate, LOGIC), trace('h', gate, { ...LOGIC, space })] }], { height })).panels;
+    expect(of(2)[1]!.y - of(0)[1]!.y).toBeCloseTo(2 * (26.4 + 4), 9);
+    const low = of(50, 200)[1]!;
+    expect(low.y + low.h).toBeLessThanOrEqual(200 - 46 + 1e-6);
+  });
+
+  it('draws the cycle grid: dotted lines through the lanes and their gaps, numbers and captions in their own bands', () => {
+    const cycles = { period: 0.5, origin: 0, head: { text: 'f_{clk}', tick: 0 }, foot: { tock: 5, every: 2 } };
+    const input = figure([{ id: 'x', traces: [trace('g', gate, LOGIC), trace('h', gate, { ...LOGIC, space: 1 })] }], { cycles });
+    const { scene, layout } = buildFigure(input);
+    const plain = computeLayout({ ...input, cycles: undefined });
+    const [g, h] = layout.panels;
+    expect(g!.y).toBeGreaterThan(plain.panels[0]!.y + 30);
+    const dotted = scene.items.filter((i) => i.type === 'line' && i.dash === 'dotted') as Array<Extract<SceneItem, { type: 'line' }>>;
+    expect(dotted).toHaveLength(22);
+    expect(dotted[11]!.y1).toBeCloseTo(g!.y + g!.h, 9);
+    expect(dotted[11]!.y2).toBeCloseTo(h!.y + h!.h, 9);
+    const texts = scene.items.filter((i): i is SceneText => i.type === 'text');
+    const above = texts.filter((t) => t.y < g!.y);
+    expect(above.map((t) => t.text)).toEqual(['f_{clk}', '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10']);
+    const foot = texts.filter((t) => t.y > h!.y + h!.h && t.baseline === 'middle');
+    expect(foot.map((t) => t.text)).toEqual(['6', '8', '10', '12', '14']);
+    expect(foot[0]!.x).toBeCloseTo(tToPx(layout, 0.75), 9);
+    // The time labels follow below the numbers.
+    expect(Math.min(...texts.filter((t) => t.baseline === 'top').map((t) => t.y))).toBeGreaterThan(foot[0]!.y + 6);
+    // Dense cycles: no lines, fewer numbers, none of them touching.
+    const dense = buildFigure({ ...input, cycles: { period: 0.01, origin: 0, head: { tick: 0 } } });
+    expect(dense.scene.items.some((i) => i.type === 'line' && i.dash === 'dotted')).toBe(false);
+    const xs = dense.scene.items.filter((i): i is SceneText => i.type === 'text' && i.y < dense.layout.panels[0]!.y).map((t) => t.x);
+    expect(xs.length).toBeGreaterThan(5);
+    expect(Math.min(...xs.slice(1).map((x, i) => x - xs[i]!))).toBeGreaterThan(20);
+    const tex = figureToTikz(input, { standalone: true, samples: 100 });
+    expect(tex).toContain('group c1r1.north west)');
+    expect(tex).toContain('xmajorgrids=false');
+    expect(tex).toMatch(/xticklabel style=\{yshift=-0\.\d+cm\}/);
+  });
+
+  it('draws a gap mark over its lane only, without room of its own', () => {
+    const gap = { id: 'n', kind: 'gap' as const, on: 'g', t0: 1.5, t1: 1.5, y0: 0, y1: 0, text: '', color: '#1c2330' };
+    const input = figure([{ id: 'x', traces: [trace('g', gate, LOGIC), trace('a', sine)] }], { annotations: [gap] });
+    const count = (i: FigureInput) => buildFigure(i).scene.items.length;
+    const none = { ...input, annotations: [] };
+    expect(count(input)).toBe(count(none) + 2);
+    expect(computeLayout(input).panels).toEqual(computeLayout(none).panels);
+    expect(count({ ...input, annotations: [{ ...gap, on: 'a' }] })).toBe(count(none));
+    expect(count({ ...input, annotations: [{ ...gap, t0: 9 }] })).toBe(count(none));
+    const tex = (i: FigureInput) => figureToTikz(i, { standalone: true, samples: 100 }).split('\n').length;
+    // The background, two strokes and their colours.
+    expect(tex(input) - tex(none)).toBeGreaterThanOrEqual(3);
   });
 
   it('exports lanes to TikZ from the same geometry, keeping pgfplots axes for the ordinary panels', () => {

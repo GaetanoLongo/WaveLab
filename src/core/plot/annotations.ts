@@ -18,10 +18,12 @@ export interface ResolvedAnnotation {
 /** Panel and vertical unit of each annotation (its signal's panel, else the first panel). */
 export function resolveAnnotations(anns: Annotation[] | undefined, l: FigureLayout, unitOf: (id: string) => string | undefined): ResolvedAnnotation[] {
   if (!anns?.length || !l.panels.length) return [];
-  return anns.map((a) => {
+  return anns.flatMap((a) => {
     const panel = (a.on && l.panels.find((p) => p.traceIds.includes(a.on!))) || l.panels[0]!;
     const unit = (a.on && unitOf(a.on)) || '';
-    return { a, panel, unit };
+    // A gap mark is part of its lane.
+    if (a.kind === 'gap' && !(panel.lane && panel.traceIds.includes(a.on!))) return [];
+    return [{ a, panel, unit }];
   });
 }
 
@@ -37,6 +39,7 @@ export function dimensionLabel(a: Annotation, unit: string): string {
 export function annotationPx(r: ResolvedAnnotation, l: FigureLayout) {
   const { a, panel } = r;
   const x0 = tToPx(l, a.t0);
+  if (a.kind === 'gap') return { x0, y0: panel.lane!.top, x1: x0, y1: panel.lane!.bottom };
   const y0 = yToPx(panel, a.y0);
   if (a.kind === 'dim-t') return { x0, y0, x1: tToPx(l, a.t1), y1: y0 };
   if (a.kind === 'dim-y') return { x0, y0, x1: x0, y1: yToPx(panel, a.y1) };
@@ -51,6 +54,29 @@ function head(items: SceneItem[], x: number, y: number, dx: number, dy: number, 
   const s = size;
   const p = [x - ux * s - uy * s * 0.45, y - uy * s + ux * s * 0.45, x, y, x - ux * s + uy * s * 0.45, y - uy * s - ux * s * 0.45];
   items.push({ type: 'path', polylines: [p], stroke: color, width: w, dash: 'solid' });
+}
+
+/** Gap mark: two slanted wavy strokes over the lane, with the background between them. */
+export function gapItems(r: ResolvedAnnotation, l: FigureLayout, bg: string, width: number): SceneItem[] {
+  const { panel } = r;
+  const x = tToPx(l, r.a.t0);
+  if (x < l.plotX || x > l.plotX + l.plotW) return [];
+  const over = Math.min(2, panel.lane!.top - panel.y);
+  const top = panel.lane!.top - over;
+  const h = panel.lane!.bottom + over - top;
+  const half = Math.max(2.5, h * 0.12);
+  const N = 12;
+  const stroke = (dx: number) =>
+    Array.from({ length: N + 1 }, (_, i) => {
+      const u = i / N;
+      return [x + dx + half * (1 - 2 * u) - half * 0.9 * Math.sin(2 * Math.PI * u), top + h * u];
+    });
+  const a = stroke(-half);
+  const b = stroke(half);
+  return [
+    ...(bg === 'none' ? [] : [{ type: 'poly' as const, points: [...a, ...[...b].reverse()].flat(), fill: bg }]),
+    { type: 'path', polylines: [a.flat(), b.flat()], stroke: r.a.color, width, dash: 'solid' },
+  ];
 }
 
 /** Rough text width in px (0.56 em per character of the visible text). */
@@ -103,6 +129,9 @@ export function drawAnnotations(items: SceneItem[], list: ResolvedAnnotation[], 
       items.push({ type: 'path', polylines: [[g.x0, g.y0, g.x1, g.y1]], stroke: '#0b6bcb', width: 8, dash: 'solid', opacity: 0.18 });
     }
     switch (a.kind) {
+      case 'gap':
+        items.push(...gapItems(r, l, bg ?? 'none', w * 0.85));
+        break;
       case 'text': {
         const label = a.text || 'Text';
         const box = { x0: g.x0 - 2, x1: g.x0 + textWidthPx(label, fs) + 2, y0: g.y0 - fs * 0.6, y1: g.y0 + fs * 0.6 };
