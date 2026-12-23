@@ -13,6 +13,7 @@ import { guardSignal } from '../core/signals/budget';
 import { compileDerived } from '../core/signals/derived';
 import { compileGenerator } from '../core/signals/generator';
 import type { SignalEval } from '../core/signals/types';
+import { laneRuns } from '../core/plot/lanes';
 import { compiled } from './compiled';
 import { DEFAULT_MODULATION } from './modulation';
 import { DEFAULT_PROTOCOL } from './protocols';
@@ -151,8 +152,18 @@ describe('project file fuzz', () => {
     expect(strip(again)).toEqual(strip(text));
   });
 
-  it('mutated files are either rejected with a clear error or load into a project that can be evaluated', () => {
-    const base = JSON.parse(sampleProject()) as unknown;
+  function timingProject(): string {
+    actions.newProject();
+    for (const [wave, texts] of [['P.......', ''], ['01.0xz.1', ''], ['x3.4=.z.', 'A D_{0} "B"']] as const) {
+      const id = actions.addTimingSignal(true);
+      actions.setWave(id, wave);
+      if (texts) actions.setCellTexts(id, texts);
+    }
+    return serializeProject(editor.getState().project);
+  }
+
+  it.each([['of many kinds', sampleProject], ['with timing signals', timingProject]])('mutated files %s are either rejected with a clear error or load into a project that can be evaluated', (_, sample) => {
+    const base = JSON.parse(sample()) as unknown;
     const R = rng(777);
     const paths = (v: unknown, p: Array<string | number> = [], out: Array<Array<string | number>> = []) => {
       if (v && typeof v === 'object') {
@@ -203,6 +214,7 @@ describe('project file fuzz', () => {
           const f = compiled(s, project);
           f.value(0.003);
           f.features(0, 0.01);
+          laneRuns(f, { display: 'logic' }, 0.5, -1, 0.01);
         }
       } catch (e) {
         unexpected.push(`${desc.join('; ')} → evaluation threw ${String(e)}`);

@@ -18,7 +18,7 @@ import { MathLabel } from './MathLabel';
 import { Resizer } from './Resizer';
 import { setLayout, useLayout, DEFAULT_LAYOUT } from '../state/layout';
 import { ContextMenu, showContextMenu, type MenuItem } from './ContextMenu';
-import { signalMenuItems } from './signalMenu';
+import { segmentMenuItems, signalMenuItems } from './signalMenu';
 import { openSharedFromAddress } from './share';
 import { installPopoverClamp } from './popoverClamp';
 import { formatSI } from '../core/units/si';
@@ -299,6 +299,15 @@ function PlotArea() {
 
 const noop = () => {};
 
+/** Ask for the text of a bus cell of a timing signal. */
+function editCell(id: string, segment: number) {
+  const s = findSignal(editor.getState().project, id);
+  if (s?.kind !== 'timing') return;
+  if (s.locked) return editor.setState({ notice: `“${s.name}” is locked — unlock it to edit.` });
+  const text = window.prompt('Cell text (math markup allowed, e.g. D_{0}):', s.segments[segment]?.label ?? '');
+  if (text !== null) actions.setSegmentLabel(id, segment, text);
+}
+
 
 /**
  * One figure's plot. The active figure is interactive; in grid view the others are drawn
@@ -375,14 +384,20 @@ function FigurePlot({ figId, active, onCursor, phoneLayout }: { figId: string; a
         canMove={(id) => {
           if (!active) return false;
           const s = findSignal(editor.getState().project, id);
-          return !!s && !s.locked && s.kind === 'generator';
+          return !!s && !s.locked && s.kind !== 'derived';
         }}
         getTiming={(id) => {
           const s = findSignal(editor.getState().project, id);
-          if (!s || s.kind !== 'generator') return null;
+          if (!s || s.kind === 'derived') return null;
+          if (s.kind === 'timing') {
+            const { delay } = s.timing;
+            return { delay, frequency: 0, phaseDeg: 0, periodic: false, ...(s.grid ? { grid: { period: s.grid.period, origin: delay + s.grid.origin } } : {}) };
+          }
           return { ...s.timing, periodic: isPeriodicKind(s.generator) };
         }}
         onMove={active ? (id, delay, key) => actions.setDelay(id, delay, key) : undefined}
+        onTransitionMove={active ? actions.moveTransition : undefined}
+        onCellEdit={active ? editCell : undefined}
         cursors={cursorSpec}
         onCursorMove={active ? actions.setCursor : undefined}
         onAxisDoubleClick={active ? openAxes : undefined}
@@ -411,6 +426,7 @@ function FigurePlot({ figId, active, onCursor, phoneLayout }: { figId: string; a
                 } else if (info.signalId) {
                   const s = findSignal(editor.getState().project, info.signalId);
                   actions.select(info.signalId);
+                  if (s?.kind === 'timing' && info.segment !== null) items.push(...segmentMenuItems(s, info.segment, () => editCell(s.id, info.segment!)));
                   if (s) items.push(...signalMenuItems(s, project.figures.length > 1, () => actions.fitSelected()));
                 } else {
                   const { t, y, panelSignalId } = info;

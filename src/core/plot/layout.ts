@@ -14,7 +14,7 @@ import { autoYRange } from './viewport';
 import type { Annotation, LaneStyle } from '../model/project';
 import { drawAnnotations, resolveAnnotations } from './annotations';
 import { beginFrame, budgeted, endFrame } from '../signals/budget';
-import { BUS_FILLS, laneHeight, laneInset, laneItems, laneLevels, laneRuns } from './lanes';
+import { BUS_FILLS, cellColor, laneHeight, laneInset, laneItems, laneLevels, laneRuns } from './lanes';
 
 export interface PlotTheme {
   id: string;
@@ -962,7 +962,9 @@ export function laneScene(tr: TraceInput, pl: PanelLayout, l: FigureLayout, th: 
     fontSize: Math.min(th.fontSize, (pl.lane!.bottom - pl.lane!.top) * 0.72) * 0.92,
     text: th.text,
     hatch: th.mutedText,
-    fill: busFill(th),
+    // Cells of timing signals are coloured only where the diagram says so, like in WaveDrom.
+    fill: tr.signal.states ? th.plotBackground : busFill(th),
+    cellFill: (f) => busFill(th, cellColor(f)),
     unit: tr.unit,
     clipId,
     dataId: tr.id,
@@ -971,9 +973,8 @@ export function laneScene(tr: TraceInput, pl: PanelLayout, l: FigureLayout, th: 
 }
 
 /** Bus cell colour: pale, or on dark themes (light text) the same hue dimmed so the text stays readable. */
-function busFill(th: PlotTheme): string {
+function busFill(th: PlotTheme, fill: string = BUS_FILLS[0]): string {
   const rgb = (h: string) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16));
-  const fill = BUS_FILLS[0];
   const text = rgb(th.text);
   if (0.3 * text[0]! + 0.59 * text[1]! + 0.11 * text[2]! < 128) return fill;
   return `#${rgb(fill).map((v) => Math.round(v * 0.28).toString(16).padStart(2, '0')).join('')}`;

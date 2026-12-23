@@ -2,12 +2,13 @@
  * Interactive plot. Rendering goes through the same Scene → SVG path used by the
  * exporters; this component only adds mouse interaction:
  *   drag on a trace   move that signal in time (snapping; hold Alt to move freely)
+ *   drag a transition of a timing signal: move that transition (same snapping)
  *   drag elsewhere    pan time axis
  *   click a trace     select it
  *   wheel             zoom time axis around the pointer
  *   Shift + wheel     zoom vertical axis of the panel under the pointer
  *   Shift + drag      box zoom (time + vertical range of that panel)
- *   double-click      fit all
+ *   double-click      fit all; on a bus cell of a timing signal: edit its text
  *   pinch (touch)     zoom time axis around the fingers; two-finger drag pans
  * Guides and the zoom box are drawn in an overlay that is never exported.
  */
@@ -38,7 +39,8 @@ import { computeSnap, gridPoints, type SnapSettings } from '../../core/snap/snap
 import { formatSI } from '../../core/units/si';
 import type { Annotation } from '../../core/model/project';
 import { annotationAt, resolveAnnotations } from '../../core/plot/annotations';
-import { laneLevels } from '../../core/plot/lanes';
+import { laneLevels, onWritten } from '../../core/plot/lanes';
+import { spanAt, transitionLabel, transitions } from '../../core/signals/timing';
 import type { AnnotateTool } from '../annotate';
 
 export interface CursorInfo {
@@ -53,6 +55,8 @@ export interface TimingInfo {
   frequency: number;
   phaseDeg: number;
   periodic: boolean;
+  /** Cycle grid of a timing signal (global time of cycle 0). */
+  grid?: { period: number; origin: number };
 }
 
 export interface PlotViewProps {
@@ -77,6 +81,9 @@ export interface PlotViewProps {
   canMove?(id: string): boolean;
   getTiming?(id: string): TimingInfo | null;
   onMove?(id: string, delay: number, gestureKey: string): void;
+  /** Timing signals: drag of the transition into a segment (global time), double-click on a bus cell. */
+  onTransitionMove?(id: string, segment: number, t: number, gestureKey: string): void;
+  onCellEdit?(id: string, segment: number): void;
   snap?: SnapSettings;
   /** Measurement cursors and how to move them. */
   cursors?: CursorSpec;
@@ -95,7 +102,7 @@ export interface PlotViewProps {
   onAnnotationSelect?(id: string | null): void;
   onAnnotationEdit?(id: string): void;
   /** Right-click: what is under the pointer (signal / annotation) and the data coordinates there. */
-  onContextMenu?(info: { clientX: number; clientY: number; signalId: string | null; annotationId: string | null; t: number | null; y: number | null; panelId: string | null; panelSignalId: string | null }): void;
+  onContextMenu?(info: { clientX: number; clientY: number; signalId: string | null; segment: number | null; annotationId: string | null; t: number | null; y: number | null; panelId: string | null; panelSignalId: string | null }): void;
 }
 
 type FigureInputAxes = { x?: AxisStyle; y?: Record<string, AxisStyle> };
@@ -107,6 +114,7 @@ type Drag =
   | { kind: 'cursor'; ck: 't' | 'y'; index: 0 | 1; targets: SnapPoint[]; levels: Array<{ v: number; label: string }> }
   | { kind: 'place'; tool: AnnotateTool; on: string | null; panelId: string; t0: number; y0: number; t1: number; y1: number; snapT: number[]; snapY: number[] }
   | { kind: 'annmove'; id: string; panelId: string; startX: number; startY: number; orig: Annotation; key: string; moved: boolean }
+  | { kind: 'edge'; id: string; segment: number; t: number; key: string; startX: number; anchors: SnapPoint[]; targets: SnapPoint[]; moved: boolean }
   | {
       kind: 'move';
       id: string;
@@ -209,6 +217,53 @@ export function PlotView(props: PlotViewProps) {
     return () => el.removeEventListener('wheel', onWheel);
   }, []);
 
+  /** Snap options of a signal: cycle starts only where they mean something. */
+  const pointOptions = (sn: SnapSettings, tm: TimingInfo | null, cycles: boolean): PointOptions => ({
+    edges: sn.edges,
+    zeros: sn.zeros,
+    peaks: sn.peaks,
+    cycles: cycles && !!tm?.periodic,
+    cycleStarts: tm?.periodic ? (a, b) => cycleStarts(tm, a, b) : undefined,
+  });
+
+  /** What a horizontal drag of signal `id` can snap to, one view width around the view: the other signals, t = 0, the time grid. */
+  const dragTargets = (id: string, sn: SnapSettings): SnapPoint[] => {
+    const [v0, v1] = layout.xRange;
+    const r0 = v0 - (v1 - v0);
+    const r1 = v1 + (v1 - v0);
+    const targets: SnapPoint[] = [];
+    for (const other of props.traces) {
+      if (other.id === id) continue;
+      const tm = props.getTiming?.(other.id) ?? null;
+      const pts = snapPoints(other.signal, r0, r1, pointOptions(sn, tm, sn.period));
+      for (const p of pts) targets.push({ ...p, label: `${p.label} · ${other.name}` });
+      if (other.signal.extent) {
+        targets.push({ t: other.signal.extent[0], group: 'cycle', label: `Start · ${other.name}`, signalId: other.id });
+      }
+    }
+    targets.push({ t: 0, group: 'time-zero', label: 't = 0' });
+    if (sn.grid) {
+      const step = sn.gridStep ?? timeTicks(layout).minorStep;
+      targets.push(...gridPoints(r0, r1, step).map((g) => ({ ...g, label: `Grid ${formatSI(g.t, 's')}` })));
+    }
+    return targets.sort((a, b) => a.t - b.t);
+  };
+
+  const startEdge = (hit: TransitionHit, x: number): Drag => {
+    const sn = props.snap;
+    const targets = sn?.enabled ? dragTargets(hit.id, sn) : [];
+    const grid = props.getTiming?.(hit.id)?.grid;
+    if (sn?.enabled && sn.grid && grid) {
+      // The lane's own cycles too, so that the wave shorthand still applies after the drag.
+      const [v0, v1] = layout.xRange;
+      targets.push(...gridPoints(v0 - grid.origin, v1 - grid.origin, grid.period).map((g) => ({ ...g, t: grid.origin + g.t, label: `Cycle ${Math.round(g.t / grid.period)}` })));
+      targets.sort((a, b) => a.t - b.t);
+    }
+    gestureCounter += 1;
+    const anchor: SnapPoint = { t: hit.t, group: 'edge', label: hit.label };
+    return { kind: 'edge', id: hit.id, segment: hit.segment, t: hit.t, key: `drag:${hit.id}:${gestureCounter}`, startX: x, anchors: [anchor], targets, moved: false };
+  };
+
   const startMove = (id: string, x: number): Drag | null => {
     const timing = props.getTiming?.(id);
     const tr = props.traces.find((t) => t.id === id);
@@ -219,32 +274,10 @@ export function PlotView(props: PlotViewProps) {
     const r0 = v0 - span;
     const r1 = v1 + span;
     const anchors: SnapPoint[] = [];
-    const targets: SnapPoint[] = [];
+    const targets: SnapPoint[] = sn?.enabled ? dragTargets(id, sn) : [];
     if (sn?.enabled) {
-      const opts = (tm: TimingInfo | null): PointOptions => ({
-        edges: sn.edges,
-        zeros: sn.zeros,
-        peaks: sn.peaks,
-        cycles: (sn.period || sn.grid) && !!tm?.periodic,
-        cycleStarts: tm?.periodic ? (a, b) => cycleStarts(tm, a, b) : undefined,
-      });
-      anchors.push(...snapPoints(tr.signal, r0, r1, opts(timing), id));
+      anchors.push(...snapPoints(tr.signal, r0, r1, pointOptions(sn, timing, sn.period || sn.grid), id));
       if (tr.signal.extent) anchors.push({ t: tr.signal.extent[0], group: 'cycle', label: 'Start', signalId: id });
-      for (const other of props.traces) {
-        if (other.id === id) continue;
-        const tm = props.getTiming?.(other.id) ?? null;
-        const pts = snapPoints(other.signal, r0, r1, { ...opts(tm), cycles: sn.period && !!tm?.periodic });
-        for (const p of pts) targets.push({ ...p, label: `${p.label} · ${other.name}` });
-        if (other.signal.extent) {
-          targets.push({ t: other.signal.extent[0], group: 'cycle', label: `Start · ${other.name}`, signalId: other.id });
-        }
-      }
-      targets.push({ t: 0, group: 'time-zero', label: 't = 0' });
-      if (sn.grid) {
-        const step = sn.gridStep ?? timeTicks(layout).minorStep;
-        targets.push(...gridPoints(r0, r1, step).map((g) => ({ ...g, label: `Grid ${formatSI(g.t, 's')}` })));
-      }
-      targets.sort((a, b) => a.t - b.t);
     }
     const phaseStep =
       sn?.enabled && sn.phase && timing.periodic && sn.phaseStepDeg > 0
@@ -348,6 +381,12 @@ export function PlotView(props: PlotViewProps) {
       setDrag(startCursorDrag(ch.kind, ch.index));
       return;
     }
+    const edge = props.onTransitionMove ? transitionHit(layout, props.traces, x, y, tol) : null;
+    if (edge && props.canMove?.(edge.id)) {
+      props.onSelect?.(edge.id);
+      setDrag(startEdge(edge, x));
+      return;
+    }
     const hit = hitTest(layout, props.traces, x, y, tol);
     if (hit && props.onMove && props.canMove?.(hit)) {
       props.onSelect?.(hit);
@@ -380,7 +419,9 @@ export function PlotView(props: PlotViewProps) {
     reportCursor(layout, x, y, props);
     if (!drag) {
       const ch = props.onCursorMove ? cursorHit(layout, props.cursors, x, y) : null;
-      setHoverCursor(ch?.kind ?? null);
+      const edge = !ch && props.onTransitionMove ? transitionHit(layout, props.traces, x, y) : null;
+      // A transition gets the same pointer as a time cursor: a line that moves sideways.
+      setHoverCursor(ch?.kind ?? (edge && props.canMove?.(edge.id) ? 't' : null));
       const hit = !ch && props.onMove ? hitTest(layout, props.traces, x, y) : null;
       setHoverMovable(!!hit && !!props.canMove?.(hit));
       return;
@@ -460,6 +501,17 @@ export function PlotView(props: PlotViewProps) {
       if (!drag.moved && Math.hypot(x - drag.startX, y - drag.startY) < 3) return;
       if (!drag.moved) setDrag({ ...drag, moved: true });
       props.onXRangeChange(panRange(drag.startRange, (-(x - drag.startX) * span) / layout.plotW));
+    } else if (drag.kind === 'edge') {
+      if (!drag.moved && Math.abs(x - drag.startX) < 3) return;
+      if (!drag.moved) setDrag({ ...drag, moved: true });
+      const pxT = span / layout.plotW;
+      const raw = (x - drag.startX) * pxT;
+      const res = props.snap?.enabled && !e.altKey ? computeSnap(raw, drag.anchors, drag.targets, props.snap.thresholdPx * pxT, undefined, pxToT(layout, x)) : null;
+      // A free drag lands on a round number below one pixel, so the segment table stays readable.
+      const q = 10 ** Math.floor(Math.log10(pxT));
+      const t = res?.target ? res.target.t : Number((Math.round((drag.t + raw) / q) * q).toPrecision(15));
+      props.onTransitionMove?.(drag.id, drag.segment, t, drag.key);
+      setGuide({ t: res?.target ? t : null, label: `t = ${formatSI(t, 's', 6)}${res?.target ? `   → ${res.target.label}` : e.altKey ? '   Snapping off (Alt)' : ''}`, x, y });
     } else if (drag.kind === 'move') {
       if (!drag.moved && Math.abs(x - drag.startX) < 3) return;
       if (!drag.moved) setDrag({ ...drag, moved: true });
@@ -539,7 +591,7 @@ export function PlotView(props: PlotViewProps) {
     drag?.kind === 'move' && 'moving',
     (props.annotateTool || drag?.kind === 'place') && 'annotating',
     !drag && hoverMovable && 'can-move',
-    (drag?.kind === 'cursor' ? drag.ck : !drag ? hoverCursor : null) === 't' && 'cursor-t',
+    (drag?.kind === 'cursor' ? drag.ck : drag?.kind === 'edge' ? 't' : !drag ? hoverCursor : null) === 't' && 'cursor-t',
     (drag?.kind === 'cursor' ? drag.ck : !drag ? hoverCursor : null) === 'y' && 'cursor-y',
   ]
     .filter(Boolean)
@@ -565,11 +617,13 @@ export function PlotView(props: PlotViewProps) {
         const inside = x >= layout.plotX && x <= layout.plotX + layout.plotW;
         const panel = inside ? panelAt(layout, y) : null;
         const ah = props.onAnnotationSelect || props.onAnnotationEdit ? annotationAt(resolvedAnns, layout, x, y) : null;
-        const hit = ah ? null : hitTest(layout, props.traces, x, y, 8);
+        const seg = ah ? null : segmentHit(layout, props.traces, x, y);
+        const hit = ah ? null : (seg?.id ?? hitTest(layout, props.traces, x, y, 8));
         props.onContextMenu({
           clientX: e.clientX,
           clientY: e.clientY,
           signalId: hit,
+          segment: seg?.segment ?? null,
           annotationId: ah?.a.id ?? null,
           t: panel ? pxToT(layout, x) : null,
           y: panel ? pxToY(panel, y) : null,
@@ -582,6 +636,8 @@ export function PlotView(props: PlotViewProps) {
         const ah = props.onAnnotationEdit ? annotationAt(resolvedAnns, layout, x, y) : null;
         if (ah) return props.onAnnotationEdit?.(ah.a.id);
         if (props.annotateTool) return;
+        const seg = props.onCellEdit ? segmentHit(layout, props.traces, x, y) : null;
+        if (seg?.state === 'bus') return props.onCellEdit?.(seg.id, seg.segment);
         const last = layout.panels[layout.panels.length - 1];
         if (props.onAxisDoubleClick && last && y > last.y + last.h && x >= layout.plotX) return props.onAxisDoubleClick('x');
         if (props.onAxisDoubleClick && x < layout.plotX) {
@@ -699,6 +755,7 @@ function hitTest(l: FigureLayout, traces: TraceInput[], x: number, y: number, to
       // On its level, on an edge, or anywhere in a cell.
       const { top, bottom } = panel.lane;
       if (y < top - tol || y > bottom + tol) return null;
+      if (tr.signal.states) return onWritten(tr.signal, t, bottom - y, bottom - top, tol) ? tr.id : null;
       const cell = tr.lane.display === 'bus' || Number.isNaN(v);
       const level = v >= laneLevels(tr.signal, tr.lane).threshold ? top : bottom;
       const edge = () => tr.signal.features(t - (tol / 2) * pxT, t + (tol / 2) * pxT, 50).features.some((f) => f.kind === 'jump');
@@ -722,6 +779,43 @@ function hitTest(l: FigureLayout, traces: TraceInput[], x: number, y: number, to
     }
   }
   return best;
+}
+
+/** The timing signal whose lane is under the pointer (anywhere between its rows). */
+function writtenLane(l: FigureLayout, traces: TraceInput[], x: number, y: number, tol: number) {
+  const panel = panelAt(l, y);
+  if (!panel?.lane || x < l.plotX || x > l.plotX + l.plotW || y < panel.lane.top - tol || y > panel.lane.bottom + tol) return null;
+  const tr = traces.find((t) => t.id === panel.traceIds[0]);
+  return tr?.lane && tr.signal.states ? { id: tr.id, states: tr.signal.states } : null;
+}
+
+interface TransitionHit {
+  id: string;
+  segment: number;
+  t: number;
+  label: string;
+}
+
+/** Nearest visible transition of a timing signal within `tol` px. */
+function transitionHit(l: FigureLayout, traces: TraceInput[], x: number, y: number, tol = 6): TransitionHit | null {
+  const lane = writtenLane(l, traces, x, y, tol);
+  if (!lane) return null;
+  let best: TransitionHit | null = null;
+  let bd = tol;
+  for (const e of transitions(lane.states)) {
+    const d = Math.abs(tToPx(l, e.t) - x);
+    if (d > bd) continue;
+    bd = d;
+    best = { id: lane.id, segment: e.index, t: e.t, label: transitionLabel(e) };
+  }
+  return best;
+}
+
+/** Segment of a timing signal under the pointer. */
+function segmentHit(l: FigureLayout, traces: TraceInput[], x: number, y: number) {
+  const lane = writtenLane(l, traces, x, y, 4);
+  const s = lane && spanAt(lane.states, pxToT(l, x));
+  return s ? { id: lane.id, segment: s.index, state: s.state } : null;
 }
 
 /** Cursor line under the pointer (within `tol` px; time cursors first). */

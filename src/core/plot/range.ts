@@ -4,7 +4,7 @@
  * ends or at feature limits.
  */
 
-import { isHeavySignal } from '../signals/budget';
+import { isHeavySignal, workDone } from '../signals/budget';
 import type { Feature, SignalEval } from '../signals/types';
 
 export type Range = readonly [number, number];
@@ -29,7 +29,8 @@ export function rangeOf(s: SignalEval, a: number, b: number): Range | null {
  * Like rangeOf, but with a bounded cost: if [a, b] holds more than `maxFeatures` features, only
  * the leading part of the window that does is used (each retry takes a quarter). Used for the
  * automatic vertical range of signals without a period, whose natural window (1 s) can hold
- * hundreds of thousands of edges. Deterministic: depends on feature counts, not on timing.
+ * hundreds of thousands of edges. The scan depends on feature counts, not on timing; the samples
+ * that complete it are limited in work (see `withSamples`).
  */
 export function rangeOfBounded(s: SignalEval, a: number, b: number, maxFeatures = 250): Range | null {
   if (s.period !== undefined && b - a >= s.period) return rangeOf(s, a, b);
@@ -44,17 +45,29 @@ export function rangeOfBounded(s: SignalEval, a: number, b: number, maxFeatures 
 
 /** Samples used to cover the part of the window the bounded feature scan did not look at. */
 const COVER_SAMPLES = 512;
+/**
+ * Work those samples may take, in steps of `checkBudget` (0.2 to 0.8 s for the load current of a three-phase
+ * PWM). With 100 000 steps the range of twelve such currents came out at most 3 % too small, inside the
+ * 8 % margin of the axis; with 30 000 steps one of them missed a whole half-wave.
+ */
+const COVER_WORK = 100_000;
 
 /**
  * The bounded scan only looks at the start of a window that holds many features, so the peaks of a long
  * table (imported data) or of a long derived signal were missed and the plot was clipped. When the scan
  * was cut short, 512 evenly spaced samples of the whole window complete the range.
+ *
+ * Signals with memory (a filter, the load current of a PWM leg) are computed forward from the start of
+ * the window: all samples can then take seconds each, only to choose an axis. The sampling therefore
+ * stops after COVER_WORK steps and the range covers the window up to there. Steps, not milliseconds: the
+ * axis must not depend on how busy the computer is.
  */
 function withSamples(s: SignalEval, a: number, b: number, cut: boolean, r: Range | null): Range | null {
   if (!cut) return r;
   let mn = r ? r[0] : Infinity;
   let mx = r ? r[1] : -Infinity;
-  for (let i = 0; i < COVER_SAMPLES; i++) {
+  const stop = workDone() + COVER_WORK;
+  for (let i = 0; i < COVER_SAMPLES && workDone() < stop; i++) {
     const v = s.value(a + ((b - a) * i) / (COVER_SAMPLES - 1));
     if (v < mn) mn = v;
     if (v > mx) mx = v;

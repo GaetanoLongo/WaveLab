@@ -6,7 +6,7 @@
  *  - Stacked mode  = several panels, one trace each, all sharing the figure's time axis.
  */
 
-import type { GeneratorDef } from './signal-defs';
+import type { GeneratorDef, TimingParams } from './signal-defs';
 import type { AxisStyle, FigureTitle, StyleOverrides } from '../plot/layout';
 
 export const SCHEMA_VERSION = 1;
@@ -50,7 +50,10 @@ export interface DerivedParams {
 }
 export type DerivedSignalDef = SignalMeta & { kind: 'derived' } & DerivedParams;
 
-export type SignalDef = GeneratorSignalDef | DerivedSignalDef;
+/** Signal written as a timing diagram: a sequence of states, not a formula. */
+export type TimingSignalDef = SignalMeta & { kind: 'timing'; timing: { delay: number } } & TimingParams;
+
+export type SignalDef = GeneratorSignalDef | DerivedSignalDef | TimingSignalDef;
 
 export interface AxisConfig {
   auto: boolean;
@@ -132,7 +135,7 @@ export interface Figure {
   annotations?: Annotation[];
   /** Title above all panels (font, size and alignment are free). */
   title?: FigureTitle;
-  /** Timing lanes by signal id, used in stacked mode. Absent entry: ordinary trace. */
+  /** Timing lanes by signal id, used in stacked mode. Absent entry: ordinary trace, or a lane for timing signals. */
   lanes?: Record<string, LaneStyle>;
 }
 

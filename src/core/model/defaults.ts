@@ -1,6 +1,11 @@
 /** Sensible default definitions for each generator (50 Hz, ±1 V style values). */
 
-import { defaultTiming, INFINITE, type GeneratorDef, type GeneratorKind } from './signal-defs';
+import { defaultTiming, INFINITE, type GeneratorDef, type GeneratorKind, type TimingParams } from './signal-defs';
+
+/** An empty timing lane: eight cycles of "unknown", to be filled in. */
+export function defaultTimingParams(period: number): TimingParams {
+  return { segments: [{ t: 0, state: 'x' }], end: Number((8 * period).toPrecision(15)), low: 0, high: 1, transition: 0, grid: { period, origin: 0 } };
+}
 
 export function defaultGenerator(kind: GeneratorKind): GeneratorDef {
   const timing = defaultTiming(50);

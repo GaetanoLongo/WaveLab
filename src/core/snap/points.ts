@@ -3,6 +3,7 @@
  * Computed from the exact feature list (no sampling), so they are exact.
  */
 
+import { transitionLabel, transitions } from '../signals/timing';
 import type { SignalEval } from '../signals/types';
 
 export type SnapGroup = 'edge' | 'zero' | 'peak' | 'cycle' | 'grid' | 'time-zero';
@@ -33,7 +34,14 @@ export function snapPoints(s: SignalEval, t0: number, t1: number, o: PointOption
   const { features, truncated } = s.features(t0, t1, max);
   if (truncated) return out; // too dense to be meaningful at this zoom
 
-  if (o.edges || o.peaks) {
+  if (o.edges && s.states) {
+    // Every written transition counts, also those into or out of X, Z and bus cells.
+    for (const e of transitions(s.states)) {
+      if (e.t < t0 || e.t > t1) continue;
+      if (out.length >= max) return [];
+      out.push({ t: e.t, group: 'edge', label: transitionLabel(e), signalId });
+    }
+  } else if (o.edges || o.peaks) {
     for (const f of features) {
       if (o.edges && f.kind === 'jump') {
         if (Number.isNaN(f.left) || Number.isNaN(f.right)) continue;

@@ -273,6 +273,30 @@ stays there until the plateau ends (the next fall through 50 %); not reported if
 - TikZ: figures with lanes use the panel sizes of the screen; a lane is a pgfplots axis without lines, its
   waveform drawn in axis coordinates by the same code as on screen.
 
+## Timing signals
+- A timing signal is a written sequence of states: 0, 1, X (unknown), Z (high impedance) and bus cells with a
+  free text. Times are relative to its start time. A segment lasts until the next one starts, the last one until
+  the *lane end*. Before and after, the lane is empty and the signal undefined.
+- **In a stacked figure it is a lane without any setting**; "Show as analog" is therefore stored in the figure.
+  Its lane draws the states as written (Z on the centre line), never the numbers.
+- **Everything else uses numbers** (expressions, measurements, overlay plots): 0 and 1 are the *low* and *high
+  level*, a bus cell is its *value*; X, Z and cells without a value are undefined. A step exists only where the
+  number changes, so X → Z is a drawn transition and a snap target, but not a step for expressions.
+- Neighbouring segments with the same state run on without a transition; two bus cells are always separate.
+- **Wave shorthand** (WaveJSON): one character per cycle. `0 1 x z`, `=` or `2` bus cell, `3`–`9` coloured bus
+  cell, `.` same again, `p n` clock starting high / low with the edge in mid-cycle, `P N` the same with arrows,
+  `h l H L u d` levels. A `.` after a clock adds a clock cycle. `|` is read as `.` (gap marks are not drawn yet).
+  At most 10 000 cycles.
+- `P`, `N`, `H` and `L` set the *edge arrows* of the lane in this figure, for all its edges of that direction
+  (WaveDrom marks single edges).
+- The shorthand is shown only while every transition lies on the cycle grid (clocks: also in mid-cycle), within
+  10⁻⁶ of a cycle. Typing a wave replaces the states; texts, values and own colours stay with the bus
+  cells in order, uncertainty (*early*, *late*) with a transition at the same time into the same state.
+- Changing the cycle period stretches a lane that lies on its grid; otherwise the times stay.
+- A dragged transition stays between its neighbours. It snaps like a moved signal, and also to the lane's
+  own cycles (when snapping to the grid is on). Without a snap it lands on a round number finer than one pixel.
+- *Early*, *late* and the transition width are saved and checked, but not drawn yet.
+
 ## CSV import
 Delimiter: the candidate (`,` `;` tab, space) that gives several columns consistently *and* the most fully
 numeric rows (so `;` with decimal commas is not read as comma-separated). A decimal comma is assumed only
@@ -294,5 +318,6 @@ Signals are evaluated synchronously, so a pathological one would freeze the page
 `checkBudget()`; the outermost evaluation of a derived signal has 3 s (`setComputeBudget`). On overrun the
 signal is flagged "heavy" for 15 s, answers *undefined* at once, is left out of the drawing, and the status
 bar says why. Drawing a figure shares an 8 s allowance across all traces (each trace at most 4 s), the automatic
-vertical range 3 s per signal, a spectrum 8 s, a measurement-panel pass 4 s. Editing the project recompiles
+vertical range 3 s per signal (when only the start of a long window can be scanned for edges, the samples that
+cover the rest stop after a fixed amount of work, under 1 s, so the range of a slow signal may miss a later, higher peak), a spectrum 8 s, a measurement-panel pass 4 s. Editing the project recompiles
 the signal and clears the flag.

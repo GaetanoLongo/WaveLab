@@ -272,3 +272,74 @@ describe('timing lanes in the file', () => {
     expect(() => parseProjectFile(withLanes([]))).toThrow(ProjectFileError);
   });
 });
+
+describe('timing signals in the file', () => {
+  const FULL = {
+    id: 't', name: 'DATA', unit: '', locked: false,
+    style: { color: '#0072B2', lineWidth: 1.6, dash: 'solid', visible: true, showInLegend: true },
+    kind: 'timing', timing: { delay: 1e-6 },
+    segments: [
+      { t: 0, state: '0' }, { t: 1e-6, state: 'z' }, { t: 2e-6, state: 'x', early: 1e-8, late: 0 },
+      { t: 3e-6, state: 'bus', label: 'D_{0}', value: 171, fill: '4' }, { t: 4e-6, state: 'bus', fill: '#a1B2c3' }, { t: 5e-6, state: '1' },
+    ],
+    end: 6e-6, low: 0, high: 3.3, transition: 2e-9, grid: { period: 1e-6, origin: 0 },
+  };
+  const file = (patch: Record<string, unknown> = {}) => {
+    const f = JSON.parse(serializeProject(sample()));
+    f.project.signals.push({ ...structuredClone(FULL), ...patch });
+    f.project.figures[0].panels[0].traces.push({ signalId: 't' });
+    f.project.figures[0].lanes = { t: { display: 'analog' } };
+    return JSON.stringify(f);
+  };
+  const read = (patch?: Record<string, unknown>) => parseProjectFile(file(patch)).project.signals.find((s) => s.id === 't')!;
+
+  it('save → open keeps every field, with schema version 1', () => {
+    const p = parseProjectFile(file()).project;
+    expect(p.signals.find((s) => s.id === 't')).toEqual(FULL);
+    expect(p.figures[0]!.lanes).toEqual({ t: { display: 'analog' } });
+    const text = serializeProject(p);
+    expect(JSON.parse(text).schemaVersion).toBe(1);
+    expect(parseProjectFile(text).project).toEqual(p);
+  });
+
+  it('optional fields may be left out; unknown ones are dropped', () => {
+    const s = read({ segments: [{ t: 0, state: '1', extra: 1 }], transition: undefined, grid: undefined, extra: 1 });
+    const { grid: _, ...rest } = FULL;
+    expect(s).toEqual({ ...rest, segments: [{ t: 0, state: '1' }], transition: 0 });
+    expect(s.kind === 'timing' && compileSignal(s).value(2e-6)).toBe(3.3);
+  });
+
+  it('refuses invalid values with the path in the message', () => {
+    const seg = (over: Record<string, unknown>) => ({ segments: [{ t: 0, state: 'bus', ...over }] });
+    for (const [patch, msg] of [
+      [{ segments: [] }, /segments needs at least one/],
+      [{ segments: {} }, /segments/],
+      [{ segments: [{ t: 0, state: '0' }, { t: 0, state: '1' }] }, /sorted by time/],
+      [{ segments: [{ t: 1e-6, state: '0' }, { t: 0, state: '1' }] }, /sorted by time/],
+      [seg({ state: 'q' }), /segments\[0\]\.state/],
+      [seg({ state: 1 }), /segments\[0\]\.state/],
+      [seg({ t: null }), /segments\[0\]\.t/],
+      [seg({ t: -1e9 }), /segments\[0\]\.t/],
+      [seg({ label: 5 }), /segments\[0\]\.label/],
+      [seg({ label: 'x'.repeat(201) }), /segments\[0\]\.label/],
+      [seg({ value: 'x' }), /segments\[0\]\.value/],
+      [seg({ fill: '2' }), /segments\[0\]\.fill/],
+      [seg({ fill: 'red' }), /segments\[0\]\.fill/],
+      [seg({ early: -1 }), /segments\[0\]\.early/],
+      [seg({ late: 'x' }), /segments\[0\]\.late/],
+      [{ end: 5e-6 }, /end must be after/],
+      [{ end: undefined }, /end/],
+      [{ low: undefined }, /low/],
+      [{ high: 'x' }, /high/],
+      [{ transition: -1 }, /transition/],
+      [{ timing: undefined }, /timing/],
+      [{ timing: { delay: 'x' } }, /timing\.delay/],
+      [{ grid: { period: 0, origin: 0 } }, /grid\.period/],
+      [{ grid: { period: 1 } }, /grid\.origin/],
+      [{ id: '' }, /id must not be empty/],
+    ] as const) {
+      expect(() => read(patch), JSON.stringify(patch)).toThrow(ProjectFileError);
+      expect(() => read(patch), JSON.stringify(patch)).toThrow(msg);
+    }
+  });
+});

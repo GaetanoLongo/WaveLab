@@ -1,8 +1,9 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { formatWave } from '../core/io/wavejson';
 import { parseProjectFile, serializeProject } from '../core/io/project-file';
-import type { DerivedSignalDef, GeneratorSignalDef } from '../core/model/project';
+import type { DerivedSignalDef, GeneratorSignalDef, TimingSignalDef } from '../core/model/project';
 import { compiled } from './compiled';
-import { actions, canRedo, editor, exprToDisplay, figureGroups, findSignal, isDirty, orderedSignals } from './store';
+import { actions, canRedo, editor, exprToDisplay, figureGroups, findSignal, isDirty, orderedSignals, timingGrid } from './store';
 
 const st = () => editor.getState();
 const g = (id: string | null) => findSignal(st().project, id) as GeneratorSignalDef;
@@ -551,5 +552,119 @@ describe('timing lanes', () => {
     const copy = orderedSignals(st().project)[0]!.id;
     expect(copy).not.toBe(a);
     expect(lanes()).toEqual({ [copy]: { display: 'logic', arrows: 'fall' } });
+  });
+});
+
+describe('timing signals', () => {
+  const t = (id: string) => findSignal(st().project, id) as TimingSignalDef;
+  const lane = (id: string) => st().project.figures.find((f) => f.id === st().activeFigureId)!.lanes?.[id];
+  const wave = (id: string) => formatWave(t(id), timingGrid(t(id)), lane(id)?.arrows);
+  const make = (w: string, data = '') => {
+    const id = actions.addTimingSignal(true);
+    expect(actions.setWave(id, w)).toBeNull();
+    if (data) expect(actions.setCellTexts(id, data)).toBeNull();
+    return id;
+  };
+
+  it('starts as eight unknown cycles: 1 µs, that of the lane beside it, or about a tenth of the view', () => {
+    const a = actions.addTimingSignal(true);
+    expect(wave(a)!.wave).toBe('x.......');
+    expect(t(a).end).toBe(8e-6);
+    expect(st().project.figures[0]!.mode).toBe('stacked');
+    expect(st().selectedId).toBe(a);
+    actions.setXRange([0, 0.04]);
+    expect(t(actions.addTimingSignal()).grid!.period).toBe(1e-6);
+    actions.undo();
+    actions.undo();
+    actions.addSignal('sine');
+    expect(t(actions.addTimingSignal()).grid!.period).toBe(0.002);
+    actions.undo();
+    actions.undo();
+    expect(st().project.signals).toHaveLength(0);
+    expect(st().project.figures[0]!.mode).toBe('overlay');
+  });
+
+  it('keeps an explicit "analog" entry, unlike the other kinds', () => {
+    const a = make('01');
+    actions.setLane(a, { display: 'analog' });
+    expect(lane(a)).toEqual({ display: 'analog' });
+    expect(parseProjectFile(serializeProject(st().project)).project).toEqual(st().project);
+    actions.setLane(a, { display: 'logic' });
+    expect(lane(a)).toEqual({ display: 'logic' });
+  });
+
+  it('writes the wave, its texts and the arrows of its clock', () => {
+    const a = make('0=.3', 'D_{0} D_{1}');
+    expect(wave(a)).toEqual({ wave: '0=.3', labels: ['D_{0}', 'D_{1}'] });
+    actions.setWave(a, '0=3=');
+    expect(wave(a)!.labels).toEqual(['D_{0}', 'D_{1}', '']);
+    actions.setWave(a, 'P...');
+    expect(lane(a)?.arrows).toBe('rise');
+    expect(wave(a)!.wave).toBe('P...');
+    actions.setWave(a, 'p...');
+    expect(lane(a)?.arrows).toBeUndefined();
+  });
+
+  it('refuses a wave it cannot read and leaves the signal alone', () => {
+    const a = make('01');
+    const before = st().project;
+    expect(actions.setWave(a, '0?')).toMatch(/character 2/);
+    expect(actions.setSegments(a, [])).toMatch(/at least one/);
+    expect(actions.setSegments(a, [{ t: 0, state: '0' }, { t: 0, state: '1' }])).toMatch(/same time/);
+    expect(actions.setSegments(a, t(a).segments, 0)).toMatch(/before the end/);
+    expect(actions.setCyclePeriod(a, 1e9)).toMatch(/Times must stay/);
+    actions.updateSignal(a, (s) => void (s.locked = true));
+    expect(actions.setWave(a, '10')).toMatch(/locked/);
+    expect(t(a).segments).toEqual((before.signals[0] as TimingSignalDef).segments);
+  });
+
+  it('a drag of a transition is one undo step and stays between its neighbours', () => {
+    const a = make('010');
+    actions.setDelay(a, 1);
+    for (const x of [1.0000012, 1.0000015, 5]) actions.moveTransition(a, 1, x, 'drag:1');
+    expect(t(a).segments[1]!.t).toBeLessThan(2e-6);
+    expect(t(a).segments[1]!.t).toBeGreaterThan(1.9e-6);
+    actions.undo();
+    expect(t(a).segments[1]!.t).toBe(1e-6);
+    actions.moveTransition(a, 0, 1.0000005);
+    expect(t(a).segments[0]!.t).toBe(0);
+  });
+
+  it('sets the state of a segment, joining equal neighbours', () => {
+    const a = make('01=0', 'A');
+    actions.setSegmentState(a, 1, '0');
+    expect(wave(a)!.wave).toBe('0.=0');
+    actions.setSegmentState(a, 1, 'z');
+    expect(t(a).segments[1]).toEqual({ t: 2e-6, state: 'z' });
+    actions.setSegmentState(a, 1, 'bus');
+    actions.setSegmentLabel(a, 1, ' B ');
+    expect(wave(a)).toEqual({ wave: '0.=0', labels: ['B'] });
+    actions.setSegmentLabel(a, 1, '');
+    expect(t(a).segments[1]).toEqual({ t: 2e-6, state: 'bus' });
+  });
+
+  it('stretches with the cycle period while it lies on the grid', () => {
+    const a = make('01.0');
+    actions.setCyclePeriod(a, 5e-7);
+    expect(wave(a)!.wave).toBe('01.0');
+    expect(t(a).end).toBe(2e-6);
+    actions.moveTransition(a, 1, 0.6e-6);
+    expect(wave(a)).toBeNull();
+    actions.setCyclePeriod(a, 1e-6);
+    expect(t(a).end).toBe(2e-6);
+  });
+
+  it('works in expressions, follows its delay, and can be duplicated, inverted and aligned', () => {
+    const a = make('01.0');
+    const b = make('0.1.');
+    const and = actions.addDerived((x) => `and(${x}, #{${a}})`, 1, 'AND');
+    const v = (id: string, x: number) => compiled(findSignal(st().project, id)!, st().project).value(x);
+    expect([0.5e-6, 1.5e-6, 2.5e-6, 3.5e-6].map((x) => v(and!, x))).toEqual([0, 0, 1, 0]);
+    actions.setDelay(b, -1e-6);
+    expect(v(and!, 1.5e-6)).toBe(1);
+    actions.invert(a);
+    expect(v(a, 1.5e-6)).toBe(-1);
+    actions.duplicate(a);
+    expect(st().project.signals.filter((s) => s.kind === 'timing')).toHaveLength(3);
   });
 });

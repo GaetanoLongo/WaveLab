@@ -159,6 +159,17 @@ right-click the signal in a **Stacked** figure and choose **Show as logic lane**
 
 The settings are under *Properties → Timing lane*. Lanes appear in every image export and in TikZ.
 
+To **write** a timing diagram, choose **Timing lane** in the toolbox. Besides 0 and 1 it can show unknown (X) and
+high-impedance (Z) stretches and bus cells with any text:
+
+- **Wave** takes the WaveDrom shorthand, one character per cycle: `x.=.3.0z1.`, or `P.......` for a clock with
+  arrows. **Data** holds the cell texts (`D_{0} D_{1}`), and the **Segments** table the exact times.
+- In the plot, **drag a transition** to move it (it snaps to the cycles and to the edges of the other signals;
+  hold Alt to switch snapping off), **double-click a bus cell** to change its text, and **right-click a stretch**
+  to set its state.
+- Expressions, measurements and overlay plots use its numeric values: the low and high level, and the value given
+  to a bus cell. X and Z are undefined.
+
 ## Annotate
 
 The **Annotations** button adds **text labels**, **arrows** and **Δt / ΔV dimension markers**. Markers snap to

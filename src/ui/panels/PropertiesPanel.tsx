@@ -2,7 +2,7 @@ import { plainText } from '../../core/plot/mathtext';
 /** Contextual parameter editor for the selected signal. Every change applies immediately. */
 
 import { useState, type ReactNode } from 'react';
-import { laneLevels } from '../../core/plot/lanes';
+import { laneLevels, laneSetting } from '../../core/plot/lanes';
 import type { GeneratorSignalDef, LaneStyle, LineDash, SignalDef } from '../../core/model/project';
 import { isPeriodicKind, phaseToTime, timeToPhase, type SignalWindow } from '../../core/model/signal-defs';
 import { formatSI } from '../../core/units/si';
@@ -11,6 +11,7 @@ import { compiled } from '../../state/compiled';
 import { actions, editor, findSignal, GENERATOR_LABELS, orderedSignals, useActiveFigure, useEditor, type AlignKind } from '../../state/store';
 import { NumberField } from '../fields/NumberField';
 import { DerivedProperties } from './DerivedProperties';
+import { TimingProperties } from './TimingProperties';
 
 type Upd = (recipe: (s: GeneratorSignalDef) => void, key?: string) => void;
 export type UpdAny = (recipe: (s: SignalDef) => void, key?: string) => void;
@@ -25,10 +26,11 @@ export function PropertiesPanel() {
       </section>
     );
   }
-  return sig.kind === 'derived' ? <DerivedProperties sig={sig} /> : <GeneratorProperties sig={sig} />;
+  if (sig.kind === 'derived') return <DerivedProperties sig={sig} />;
+  return sig.kind === 'timing' ? <TimingProperties sig={sig} /> : <GeneratorProperties sig={sig} />;
 }
 
-/** Name and unit (shared by generator and derived signals). */
+/** Name and unit (shared by all kinds of signals). */
 export function GeneralGroup({ sig, upd }: { sig: SignalDef; upd: UpdAny }) {
   return (
     <Group title="General">
@@ -802,23 +804,32 @@ export function StyleParams({ sig, upd, disabled }: { sig: SignalDef; upd: UpdAn
 /** Timing-lane settings of the signal in the current figure (shown once it is drawn as a lane). */
 export function LaneParams({ sig }: { sig: SignalDef }) {
   const project = useEditor((s) => s.project);
-  const lane = useActiveFigure().lanes?.[sig.id];
-  if (!lane || lane.display === 'analog') return null;
   const signal = compiled(sig, project);
+  const lane = laneSetting(useActiveFigure(), sig.id, signal);
+  if (!lane || lane.display === 'analog') return null;
+  const written = sig.kind === 'timing';
+  // Numbers appear in cells without a text of their own.
+  const values = written ? !!signal.states?.some((s) => s.value !== undefined && s.label === undefined) : lane.display === 'bus';
   const set = (patch: Partial<LaneStyle>) => actions.setLane(sig.id, patch);
   return (
     <Group title="Timing lane (this figure)">
       <div className="field">
         <label>Shown as</label>
         <select value={lane.display} onChange={(e) => set({ display: e.target.value as LaneStyle['display'] })}>
-          <option value="logic">Logic lane</option>
-          <option value="bus" disabled={!signal.piecewiseConstant}>
-            Bus lane
-          </option>
+          {written ? (
+            <option value={lane.display}>Timing lane</option>
+          ) : (
+            <>
+              <option value="logic">Logic lane</option>
+              <option value="bus" disabled={!signal.piecewiseConstant}>
+                Bus lane
+              </option>
+            </>
+          )}
           <option value="analog">Analog trace</option>
         </select>
       </div>
-      {lane.display === 'bus' ? (
+      {values && (
         <>
           <div className="field">
             <label>Cell values</label>
@@ -831,9 +842,10 @@ export function LaneParams({ sig }: { sig: SignalDef }) {
           </div>
           {!signal.piecewiseConstant && <p className="warn">Only signals that are constant between steps can be drawn as bus cells, so the ordinary trace is shown.</p>}
         </>
-      ) : (
+      )}
+      {(written || lane.display !== 'bus') && (
         <>
-          <label className="check" title="Half-way between the signal's lowest and highest value">
+          {!written && <label className="check" title="Half-way between the signal's lowest and highest value">
             <input
               type="checkbox"
               checked={lane.threshold === undefined}
@@ -843,8 +855,8 @@ export function LaneParams({ sig }: { sig: SignalDef }) {
               }}
             />
             Automatic threshold
-          </label>
-          {lane.threshold !== undefined && (
+          </label>}
+          {!written && lane.threshold !== undefined && (
             <NumberField label="Threshold" title="Values from here up are drawn as 1" unit={sig.unit} value={lane.threshold} onCommit={(v) => set({ threshold: v })} />
           )}
           <div className="field">
