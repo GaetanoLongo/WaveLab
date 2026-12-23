@@ -84,6 +84,7 @@ export function TimingProperties({ sig }: { sig: TimingSignalDef }) {
             onCommit={(v) => actions.setDelay(sig.id, v)}
           />
           <NumberField label="Lane end" title="Relative to the start time; the lane is empty after it" unit="s" digits={9} value={sig.end} disabled={dis} onCommit={(v) => accepted(actions.setSegments(sig.id, sig.segments, v))} />
+          <NumberField label="Transition time" title="How long a change of state takes, centred on its time. 0 draws it as steep as possible; the numeric values always step." unit="s" min={0} value={sig.transition} disabled={dis} onCommit={(v) => actions.updateTiming(sig.id, (s) => void (s.transition = v))} />
           <NumberField label="High level" title="Value of a 1 in expressions, measurements and overlay plots" unit={sig.unit} value={sig.high} disabled={dis} onCommit={(v) => actions.updateTiming(sig.id, (s) => void (s.high = v))} />
           <NumberField label="Low level" title="Value of a 0 in expressions, measurements and overlay plots" unit={sig.unit} value={sig.low} disabled={dis} onCommit={(v) => actions.updateTiming(sig.id, (s) => void (s.low = v))} />
         </Group>
@@ -181,8 +182,8 @@ function SegmentTable({ sig, disabled }: { sig: TimingSignalDef; disabled: boole
                           onCommit={(v) => change(i, (g) => having(g, 'value', v ? parseSI(v)!.value : undefined))}
                         />
                       )}
-                      <NumberField label="Early" title="The transition into this segment may come this much earlier (saved, not drawn yet)" unit="s" min={0} value={s.early ?? 0} disabled={disabled} onCommit={(v) => change(i, (g) => having(g, 'early', v || undefined))} />
-                      <NumberField label="Late" title="The transition into this segment may come this much later (saved, not drawn yet)" unit="s" min={0} value={s.late ?? 0} disabled={disabled} onCommit={(v) => change(i, (g) => having(g, 'late', v || undefined))} />
+                      <NumberField label="Early" title="The transition into this segment may come this much earlier: the time in between is hatched" unit="s" min={0} value={s.early ?? 0} disabled={disabled} onCommit={(v) => change(i, (g) => having(g, 'early', v || undefined))} />
+                      <NumberField label="Late" title="The transition into this segment may come this much later: the time in between is hatched" unit="s" min={0} value={s.late ?? 0} disabled={disabled} onCommit={(v) => change(i, (g) => having(g, 'late', v || undefined))} />
                     </div>
                   </td>
                 </tr>

@@ -167,6 +167,8 @@ high-impedance (Z) stretches and bus cells with any text:
 - In the plot, **drag a transition** to move it (it snaps to the cycles and to the edges of the other signals;
   hold Alt to switch snapping off), **double-click a bus cell** to change its text, and **right-click a stretch**
   to set its state.
+- Datasheet style: *Early* and *Late* of a segment (▾ in the table) hatch the window in which its transition may
+  happen, for example from t<sub>PD(min)</sub> to t<sub>PD(max)</sub>, and *Transition time* gives the edges their real slope.
 - **Import WaveJSON…** in the toolbox reads a whole diagram written for WaveDrom: lanes, groups, gaps, connectors and cycle numbers.
   Give the duration of one cycle. The *Export* dialog writes the lanes of a figure back as **WaveJSON**.
 - *Figure settings → Clock cycles* draws a cycle grid with numbers and a caption above or below the plots.
@@ -181,7 +183,7 @@ every export. Double-click one to edit its text, panel, colour, size and line th
 would collide, the app moves or shortens its own labels rather than printing text on top of text.
 
 Annotations can be **attached to edges**, for example for t<sub>SU</sub>, t<sub>H</sub> and t<sub>PD</sub> in a timing diagram: right-click one and choose
-**Attach ends to the nearest edges**, or pick the signal and the edge in *Edit annotations*. They then move with the edge,
+**Attach to nearest edges**, or pick the signal and the edge in *Edit annotations*. They then move with the edge,
 and `{Δt}` in the text shows the time between the ends: `t_{SU} = {Δt}`. Arrows can also be curved or angled
 **connectors** with the text in the middle.
 

@@ -993,6 +993,7 @@ export function laneScene(tr: TraceInput, pl: PanelLayout, l: FigureLayout, th: 
   const runs = budgeted(tr.signal, 4000, () => laneRuns(tr.signal, lane, threshold, l.xRange[0], l.xRange[1]), () => []);
   return laneItems(runs, lane, {
     x: (t) => tToPx(l, t),
+    transition: tr.signal.transition,
     left: l.plotX,
     right: l.plotX + l.plotW,
     top: pl.lane!.top,

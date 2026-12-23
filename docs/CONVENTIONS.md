@@ -299,7 +299,13 @@ stays there until the plateau ends (the next fall through 50 %); not reported if
 - Changing the cycle period stretches a lane that lies on its grid; otherwise the times stay.
 - A dragged transition stays between its neighbours. It snaps like a moved signal, and also to the lane's
   own cycles (when snapping to the grid is on). Without a snap it lands on a round number finer than one pixel.
-- *Early*, *late* and the transition width are saved and checked, but not drawn yet.
+- *Early* and *late* (properties of the transition into a segment): it may happen anywhere from t − early to t + late.
+  That window is drawn hatched, between the earliest and the latest path. It reaches at most to the neighbouring
+  transitions; windows that overlap join, and next to X it is part of the X stretch. An edge arrow stays at t.
+- *Transition time*: duration of every change of state of the signal, centred on its time. Drawn at that width, at
+  least 2 px (cells: 0.3 × the waveform height) and at most 40 % of the shorter neighbouring stretch.
+- Both only change the drawing of the lane and the start and end points of anchors: numeric values, expressions, measurements and
+  snapping use the nominal times with ideal steps.
 
 ## Cycle grid
 - `Figure.cycles`: period, time of the first cycle, and texts and numbers above (*head*) and below (*foot*). The

@@ -59,7 +59,7 @@ export function attachItems(id: string): MenuItem[] {
   const [x0, x1] = st.view.xRange;
   const items: MenuItem[] = [];
   const two = a.kind === 'arrow' || a.kind === 'dim-t';
-  if (!a.a0 || (two && !a.a1)) items.push({ label: two ? 'Attach ends to the nearest edges' : 'Attach to the nearest edge', title: 'It then moves with the edges', onClick: () => actions.attachAnnotation(id, (x1 - x0) / 50) });
+  if (!a.a0 || (two && !a.a1)) items.push({ label: two ? 'Attach to nearest edges' : 'Attach to nearest edge', title: 'It then moves with the edges', onClick: () => actions.attachAnnotation(id, (x1 - x0) / 50) });
   if (a.a0 || a.a1) items.push({ label: 'Detach from the edges', onClick: () => actions.updateAnnotation(id, { a0: undefined, a1: undefined }) });
   return items;
 }

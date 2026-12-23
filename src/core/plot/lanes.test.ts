@@ -254,6 +254,75 @@ const figure = (groups: Array<{ id: string; name?: string; share?: boolean; trac
 const gate = steps([0, 1, 2, 3], [0, 5, NaN, 5]);
 const sine = compileGenerator(defaultGenerator('sine'));
 
+describe('uncertainty windows and transition time', () => {
+  const timing = (segments: TimingSegment[], end: number, delay = 0) => compileTiming({ segments, end, low: 0, high: 1, transition: 0, timing: { delay } });
+  const at = (r: LaneRun[]) => r.map((x) => [x.state, x.t0, x.t1]);
+  const two = (early: number, late: number, state: '1' | 'bus' = '1') => timing([{ t: 0, state: '0' }, { t: 2, state, early, late }, { t: 4, state: '0' }], 6, 0);
+
+  it('hatch the time in which the transition may happen', () => {
+    expect(at(laneRuns(two(0.5, 1), LOGIC, 0.5, 0, 6))).toEqual([['0', 0, 1.5], ['x', 1.5, 3], ['1', 3, 4], ['0', 4, 6]]);
+    expect(at(laneRuns(two(0, 1, 'bus'), LOGIC, 0.5, 0, 6))).toEqual([['0', 0, 2], ['x', 2, 3], ['bus', 3, 4], ['0', 4, 6]]);
+  });
+
+  it('reach at most to the neighbouring transitions, and join where they overlap or touch X', () => {
+    expect(at(laneRuns(two(9, 9), LOGIC, 0.5, 0, 6))).toEqual([['x', 0, 4], ['0', 4, 6]]);
+    const both = timing([{ t: 0, state: '0' }, { t: 2, state: '1', late: 1.5 }, { t: 4, state: '0', early: 1 }, { t: 5, state: 'x', early: 0.2 }], 6, 0);
+    expect(at(laneRuns(both, LOGIC, 0.5, 0, 6)).map(([s, a, b]) => [s, a, Number((b as number).toFixed(9))])).toEqual([['0', 0, 2], ['x', 2, 4], ['0', 4, 4.8], ['x', 4.8, 6]]);
+  });
+
+  it('look the same whatever the view cuts off', () => {
+    for (const [a, b] of [[1.7, 2.5], [2.9, 3.5], [0, 1.6]] as const) {
+      const all = laneRuns(two(0.5, 1), LOGIC, 0.5, 0, 6);
+      const want = all.filter((r) => r.t1 > a && r.t0 < b).map((r) => [r.state, Math.max(a, r.t0), Math.min(b, r.t1)]);
+      expect(at(laneRuns(two(0.5, 1), LOGIC, 0.5, a, b))).toEqual(want);
+    }
+  });
+
+  it('are left out where equal states run on, and random ones always cover the lane without gaps', () => {
+    expect(at(laneRuns(timing([{ t: 0, state: '1' }, { t: 2, state: '1', early: 1, late: 1 }], 6, 0), LOGIC, 0.5, 0, 6))).toEqual([['1', 0, 6]]);
+    let seed = 7;
+    const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+    for (let n = 0; n < 400; n++) {
+      let t = 0;
+      const segs: TimingSegment[] = [];
+      for (let i = 0; i < 8; i++) segs.push({ t: (t += 0.05 + rnd()), state: (['0', '1', 'x', 'z', 'bus'] as const)[Math.floor(rnd() * 5)]!, ...(rnd() < 0.6 ? { early: rnd() * 2 } : {}), ...(rnd() < 0.6 ? { late: rnd() * 2 } : {}) });
+      const s = timing(segs, t + 1, 0);
+      const r = laneRuns(s, LOGIC, 0.5, 0, 12);
+      expect(r[0]!.t0).toBe(0);
+      expect(r[r.length - 1]!.t1).toBe(12);
+      r.forEach((x, i) => {
+        expect(x.t1).toBeGreaterThan(x.t0);
+        if (i) expect(x.t0).toBe(r[i - 1]!.t1);
+      });
+    }
+  });
+
+  it('an arrow stays at the nominal time', () => {
+    const s = timing([{ t: 0, state: '0' }, { t: 2, state: '1', early: 0.5, late: 1 }], 6, 0);
+    const tip = (lane: LaneStyle) => draw(laneRuns(s, LOGIC, 0.5, 0, 6), lane, { x: (t) => 10 * t }).filter((i) => i.type === 'poly' && i.points.length === 6).map((i) => (i as { points: number[] }).points[0]);
+    expect(tip({ ...LOGIC, arrows: 'rise' })).toEqual([20]);
+    expect(tip(LOGIC)).toEqual([]);
+  });
+
+  it('a transition time sets the slope, up to 40 % of the shorter neighbour, also zoomed in far', () => {
+    const s = timing([{ t: 0, state: '0' }, { t: 2, state: '1' }], 6, 0);
+    const line = (tr: number, t0: number, t1: number) => {
+      const signal = { ...s, transition: tr };
+      const x = (t: number) => ((t - t0) / (t1 - t0)) * 100;
+      const p = draw(laneRuns(signal, LOGIC, 0.5, t0, t1), LOGIC, { x, transition: tr, left: 0, right: 100 }).find((i) => i.type === 'path') as { polylines: number[][] };
+      return p.polylines[0]!;
+    };
+    // Start and end of the slope, in px of a 10 s view.
+    const slope = (p: number[]) => [p[2]!, p[4]!].map((v) => Number(v.toFixed(6)));
+    expect(slope(line(0.4, 0, 10))).toEqual([18, 22]);
+    expect(slope(line(5, 0, 10))).toEqual([16, 24]);
+    // Inside the slope: one straight piece, cut near the view.
+    const inside = line(0.4, 1.9999, 2.0001);
+    expect(inside.every((v, i) => i % 2 === 1 || (v >= -20 && v <= 120))).toBe(true);
+    expect(inside).toHaveLength(4);
+  });
+});
+
 describe('figures with lanes', () => {
   it('gives lanes a fixed height and the rest to the ordinary panels, filling the figure', () => {
     const l = computeLayout(figure([{ id: 'x', traces: [trace('a', sine), trace('g', gate, LOGIC), trace('h', gate, LOGIC), trace('b', sine)] }]));

@@ -6,10 +6,10 @@
 
 import type { Figure, LaneStyle } from '../model/project';
 import { isHeavySignal } from '../signals/budget';
-import { spanAt } from '../signals/timing';
+import { changes, spanAt } from '../signals/timing';
 import type { SignalEval } from '../signals/types';
 import { formatSI } from '../units/si';
-import { hatchConvex } from './hatch';
+import { clipConvex, clipPolyline, hatchConvex } from './hatch';
 import { estimateWidth, plainText } from './mathtext';
 import type { Dash, SceneItem } from './scene';
 import { fullRange } from './viewport';
@@ -66,6 +66,8 @@ export interface LaneRun {
   fill?: string;
   /** Timing signals: arrowhead on the edge at t0. */
   arrow?: true;
+  /** The edge into this run when a window of uncertainty (state x) is drawn before it. */
+  edge?: { t: number; from: LaneState };
 }
 
 const MAX_LANE_FEATURES = 20_000;
@@ -73,7 +75,7 @@ const MAX_LANE_FEATURES = 20_000;
 /** Runs of constant state over [t0, t1]: exact at jumps, by bisection where a sloped signal crosses the threshold. */
 export function laneRuns(s: SignalEval, lane: LaneStyle, threshold: number, t0: number, t1: number): LaneRun[] {
   if (!(t1 > t0)) return [];
-  if (s.states) return writtenRuns(s.states, t0, t1);
+  if (s.states) return writtenRuns(s.states, s.transition ?? 0, t0, t1);
   const { features, truncated } = s.features(t0, t1, MAX_LANE_FEATURES);
   // A signal over its compute budget answers "undefined": that is not an unknown state.
   if (isHeavySignal(s)) return [];
@@ -123,32 +125,58 @@ export function laneRuns(s: SignalEval, lane: LaneStyle, threshold: number, t0: 
   return isHeavySignal(s) ? [] : runs;
 }
 
-/** Runs of a timing signal: its states as written, equal neighbours joined (except cells). */
-function writtenRuns(states: NonNullable<SignalEval['states']>, t0: number, t1: number): LaneRun[] {
+/**
+ * Runs of a timing signal: its states as written, equal neighbours joined (except cells). Where a transition may
+ * come early or late, the time it may take is unknown (x); it reaches at most to the neighbouring transitions.
+ * Runs end at the view, except with a transition time, whose slopes depend on the real lengths.
+ */
+function writtenRuns(states: NonNullable<SignalEval['states']>, transition: number, t0: number, t1: number): LaneRun[] {
+  const start = states[0]!.t0;
+  const end = states[states.length - 1]!.t1;
+  if (start >= t1 || end <= t0) return [];
   const runs: LaneRun[] = [];
   const push = (r: LaneRun) => {
+    // Half a slope may reach into the view.
+    if (!(r.t1 > r.t0) || r.t1 + transition / 2 <= t0 || r.t0 - transition / 2 >= t1) return;
     const last = runs[runs.length - 1];
     if (last && last.state === r.state && r.state !== 'bus') last.t1 = r.t1;
     else runs.push(r);
   };
-  const start = states[0]!.t0;
-  const end = states[states.length - 1]!.t1;
-  if (start >= t1 || end <= t0) return [];
-  if (start > t0) push({ t0, t1: start, state: 'none' });
+  push({ t0: Math.min(t0, start), t1: start, state: 'none' });
+  const parts: Array<(typeof states)[number]> = [];
   for (const s of states) {
-    if (s.t1 <= t0) continue;
-    if (s.t0 >= t1) break;
+    const last = parts[parts.length - 1];
+    if (last && !changes(last, s)) parts[parts.length - 1] = { ...last, t1: s.t1 };
+    else parts.push(s);
+  }
+  /** End of the last window. */
+  let known = start;
+  parts.forEach((s, k) => {
+    const prev = parts[k - 1];
+    const next = parts[k + 1];
+    if (prev && (s.early || s.late)) {
+      const from = Math.max(known, prev.t0, s.t0 - (s.early ?? 0));
+      known = Math.max(from, Math.min(s.t1, s.t0 + (s.late ?? 0)));
+      push({ t0: from, t1: known, state: 'x' });
+    } else known = Math.max(known, s.t0);
     push({
-      t0: Math.max(t0, s.t0),
-      t1: Math.min(t1, s.t1),
+      t0: known,
+      t1: next ? Math.max(s.t0, s.t1 - (next.early ?? 0)) : s.t1,
       state: s.state,
       ...(s.value !== undefined ? { value: s.value } : {}),
       ...(s.label !== undefined ? { label: s.label } : {}),
       ...(s.fill !== undefined ? { fill: s.fill } : {}),
       ...(s.arrow && s.t0 >= t0 ? { arrow: true as const } : {}),
+      ...(prev && (s.early || s.late) ? { edge: { t: s.t0, from: prev.state } } : {}),
     });
+  });
+  push({ t0: end, t1: Math.max(t1, end), state: 'none' });
+  if (!transition) {
+    for (const r of runs) {
+      r.t0 = Math.max(t0, r.t0);
+      r.t1 = Math.min(t1, r.t1);
+    }
   }
-  if (end < t1) push({ t0: end, t1, state: 'none' });
   return runs;
 }
 
@@ -200,6 +228,8 @@ export interface LaneDrawing {
   x(t: number): number;
   left: number;
   right: number;
+  /** Transition time in seconds (absent = as steep as can be drawn). */
+  transition?: number;
   /** Pixel rows of 1 and 0. */
   top: number;
   bottom: number;
@@ -252,14 +282,20 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
   /** Neighbours without a drawn transition: the lane ends (or turns into a band) with a straight cut. */
   const isCut = (r: LaneRun | undefined) => !r || r.state === 'dense' || r.state === 'none';
   // Boundaries: the state goes on beyond the visible window, so the outer ones lie outside it.
-  const xs = [d.left - 20, ...runs.slice(1).map((r) => d.x(r.t0)), d.right + 20];
+  const xs = [Math.min(d.left - 20, d.x(runs[0]!.t0)), ...runs.slice(1).map((r) => d.x(r.t0)), Math.max(d.right + 20, d.x(runs[runs.length - 1]!.t1))];
+  const slope = d.transition ? d.x(d.transition) - d.x(0) : 0;
+  // Slopes may be far larger than the view; what lies outside is left out.
+  const cutLine = (p: number[]): number[][] => (slope ? clipPolyline(p, d.left - 20, d.right + 20) : [p]);
+  const cutArea = (p: number[]): number[] => (slope ? clipConvex(p, d.left - 20, d.right + 20) : p);
   // Half width of each transition, centred on the exact time of the edge.
   const half = xs.map((_, i) => {
     const a = runs[i - 1];
     const b = runs[i];
     if (!a || !b || isCut(a) || isCut(b)) return 0;
     const w = isLevel(a) && isLevel(b) ? LOGIC_SLANT : Math.max(LOGIC_SLANT, CELL_SLANT * (bottom - top));
-    return Math.min(w, 0.4 * Math.min(xs[i]! - xs[i - 1]!, xs[i + 1]! - xs[i]!)) / 2;
+    // With a transition time the runs have their real lengths, whatever the view.
+    const [from, to] = slope ? [d.x(a.t0), d.x(b.t1)] : [xs[i - 1]!, xs[i + 1]!];
+    return Math.min(Math.max(w, slope), 0.4 * Math.min(xs[i]! - from, to - xs[i]!)) / 2;
   });
 
   const fills: SceneItem[] = [];
@@ -287,14 +323,15 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
   const edgeArrow = (i: number) => {
     const r = runs[i]!;
     const prev = runs[i - 1];
-    const all = (lane.arrows === 'rise' && prev?.state === '0' && r.state === '1') || (lane.arrows === 'fall' && prev?.state === '1' && r.state === '0');
+    const from = r.edge?.from ?? prev?.state;
+    const all = (lane.arrows === 'rise' && from === '0' && r.state === '1') || (lane.arrows === 'fall' && from === '1' && r.state === '0');
     if ((!r.arrow && !all) || r.state === 'z' || prev?.state === 'dense') return;
     // Without a neighbour the lane begins here, at the left end of the view.
     const starts = !prev || prev.state === 'none';
-    const x = prev ? xs[i]! : d.x(r.t0);
+    const x = r.edge ? d.x(r.edge.t) : prev ? xs[i]! : d.x(r.t0);
     const s = Math.min(4.5, (bottom - top) * 0.25);
     // Left out where the edges are too close together to tell the arrows apart.
-    if (Math.min(starts ? Infinity : x - xs[i - 1]!, xs[i + 1]! - x) <= 2.2 * s || x < d.left - 0.01 || x > d.right + 0.01) return;
+    if (Math.min(starts ? Infinity : x - xs[Math.max(0, i - (r.edge ? 2 : 1))]!, xs[i + 1]! - x) <= 2.2 * s || x < d.left - 0.01 || x > d.right + 0.01) return;
     if (starts) wave.push([x, bottom, x, top]);
     const up = r.state === '1' ? -1 : 1;
     const y = prev?.state === 'z' ? (mid + level(r)) / 2 : mid;
@@ -320,13 +357,13 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
     }
     const points = [...side(xl, hl, runs[i - 1], -1), ...side(xr, hr, runs[i + 1], 1)];
     if (r.state === 'dense') {
-      fills.push({ type: 'poly', points, fill: d.color, opacity: 0.35, clipId, dataId });
+      fills.push({ type: 'poly', points: cutArea(points), fill: d.color, opacity: 0.35, clipId, dataId });
       wave.push([xl, top, xr, top], [xl, bottom, xr, bottom]);
       return;
     }
-    if (r.state === 'x') hatch.push(...hatchConvex(points));
+    if (r.state === 'x') hatch.push(...hatchConvex(cutArea(points)));
     else {
-      fills.push({ type: 'poly', points, fill: r.fill !== undefined && d.cellFill ? d.cellFill(r.fill) : d.fill, clipId, dataId });
+      fills.push({ type: 'poly', points: cutArea(points), fill: r.fill !== undefined && d.cellFill ? d.cellFill(r.fill) : d.fill, clipId, dataId });
       // Centred in the visible part of the cell.
       const a = Math.max(xl + hl, d.left) + 2;
       const b = Math.min(xr - hr, d.right) - 2;
@@ -342,8 +379,10 @@ export function laneItems(all: LaneRun[], lane: LaneStyle, d: LaneDrawing): Scen
     else outlines.push([...points, points[0]!, points[1]!]);
   });
 
-  const stroke = (polylines: number[][], width: number, dash: Dash, opacity?: number): SceneItem[] =>
-    polylines.length ? [{ type: 'path', polylines, stroke: d.color, width, dash, clipId, ...(opacity !== undefined ? { opacity } : { dataId }) }] : [];
+  const stroke = (lines: number[][], width: number, dash: Dash, opacity?: number): SceneItem[] => {
+    const polylines = lines.flatMap(cutLine);
+    return polylines.length ? [{ type: 'path', polylines, stroke: d.color, width, dash, clipId, ...(opacity !== undefined ? { opacity } : { dataId }) }] : [];
+  };
   return [
     ...(d.highlight ? stroke([...wave, ...outlines], d.lineWidth + 6, 'solid', 0.18) : []),
     ...fills,

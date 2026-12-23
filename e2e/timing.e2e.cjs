@@ -302,6 +302,31 @@ function pdfTexts(buf) {
   await p.screenshot({ path: path.join(out, 'timing-anchors.png') });
   await p.click('.annotations-dialog button:has-text("Done")');
 
+  // Uncertainty window and transition time
+  await p.click('button[aria-label="New project"]');
+  await p.click('.tool:has-text("Import WaveJSON")');
+  await p.fill(`${J} textarea`, '{signal: [{name: "CLK", wave: "p....", node: ".a"}, {name: "Q", wave: "0.1..", node: "..b"}, {name: "BUS", wave: "=.=..", data: "A B"}], edge: ["a~>b tPD"]}');
+  await per.fill('10n'); await per.press('Enter');
+  await p.click(`${J} button.primary`);
+  await row('Q').click();
+  const hatched = () => p.locator('.plot-svg path[stroke-opacity="0.7"]').count();
+  assert((await hatched()) === 0, 'no hatching without a window');
+  const openRow = async () => { const b = p.locator('button[aria-label="Details of segment 2"]'); if ((await b.getAttribute('aria-expanded')) !== 'true') await b.click(); };
+  const more = (l) => p.locator('tr.details .field', { has: p.locator(`label:text-is("${l}")`) }).locator('input').last();
+  await openRow();
+  await more('Early').fill('4n'); await p.keyboard.press('Enter');
+  await more('Late').fill('5n'); await p.keyboard.press('Enter');
+  assert((await hatched()) === 1, 'early and late hatch the window of the transition');
+  await type('Transition time', '2n');
+  await row('BUS').click();
+  await openRow();
+  await more('Late').fill('8n'); await p.keyboard.press('Enter');
+  await type('Transition time', '2n');
+  assert((await hatched()) === 2, 'also between two bus cells');
+  await p.screenshot({ path: path.join(out, 'timing-window.png') });
+  for (const f of ['PNG', 'SVG', 'PDF', 'TikZ']) fs.writeFileSync(path.join(out, 'window.' + (f === 'TikZ' ? 'tex' : f.toLowerCase())), await exportAs(f, 'window.' + f));
+  assert(/early|uncertain/i.test((await (async () => { await p.keyboard.press('Control+Shift+s'); await p.click('.export-dialog .fmt button:text-is("WaveJSON")'); const t = await p.locator('.export-dialog').innerText(); await p.keyboard.press('Escape'); return t; })())), 'WaveJSON export says that windows are left out');
+
   assert(errs.length === 0, `no page errors ${errs.join(' | ')}`);
   await b.close();
 })();
