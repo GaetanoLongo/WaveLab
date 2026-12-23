@@ -2,6 +2,7 @@
 
 import { useEffect, useRef } from 'react';
 import { autoLogRange, panelsForGroups, resolveTheme, type AxisStyle, type FigureTitle } from '../../core/plot/layout';
+import { activeLane } from '../../core/plot/lanes';
 import { compiled } from '../../state/compiled';
 import { niceTicks } from '../../core/plot/ticks';
 import { autoYRange } from '../../core/plot/viewport';
@@ -28,9 +29,10 @@ function Dialog({ focus }: { focus: string }) {
     id: group.id,
     name: group.name,
     share: group.share,
-    traces: signals.filter((s) => s.style.visible),
+    traces: signals.filter((s) => s.style.visible).map((s) => ({ ...s, lane: activeLane(fig, s.id, compiled(s, project)) })),
   }));
-  const panels = panelsForGroups(fig.mode, groups, {}).map((p) => ({
+  // Timing lanes have no vertical axis to set.
+  const panels = panelsForGroups(fig.mode, groups, {}).filter((p) => !p.lane).map((p) => ({
     id: p.id,
     name: fig.mode === 'overlay' ? 'All signals (overlay)' : p.title || p.traces.map((t) => t.name).join(', '),
     sigs: p.traces,

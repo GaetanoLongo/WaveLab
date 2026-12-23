@@ -7,6 +7,7 @@ import type { Scene } from '../../core/plot/scene';
 import { buildFigure, panelsForGroups, resolveTheme, type FigureInput, type PlotTheme, type TraceInput } from '../../core/plot/layout';
 import { figureToTikz } from '../../core/export/tikz';
 import { sceneToSvg } from '../../core/plot/svg';
+import { activeLane } from '../../core/plot/lanes';
 import { compiled } from '../../state/compiled';
 import { actions, activeFigure, editor, figureGroups, orderedSignals, viewOf } from '../../state/store';
 import { gridColumns } from '../../core/model/project';
@@ -117,6 +118,7 @@ function figureInputFor(figId: string, width: number, height: number, transparen
           dash: s.style.dash,
           unit: s.unit,
           showInLegend: s.style.showInLegend,
+          lane: activeLane(fig, s.id, compiled(s, st.project)),
         }),
       ),
   }));

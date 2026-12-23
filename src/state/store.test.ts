@@ -507,3 +507,49 @@ describe('new figure from an existing one', () => {
     expect(diff.kind === 'derived' && exprToDisplay(st().project, diff.expr)).toBe('[Sine copy] - [Square copy]');
   });
 });
+
+describe('timing lanes', () => {
+  const lanes = () => st().project.figures.find((f) => f.id === st().activeFigureId)!.lanes;
+
+  it('sets, merges and removes a lane in the active figure, one undo step each', () => {
+    const a = actions.addSignal('square');
+    actions.setMode('stacked');
+    actions.setLane(a, { display: 'logic' });
+    actions.setLane(a, { arrows: 'rise', threshold: 0.2 });
+    expect(lanes()).toEqual({ [a]: { display: 'logic', arrows: 'rise', threshold: 0.2 } });
+    actions.setLane(a, { arrows: undefined });
+    expect(lanes()).toEqual({ [a]: { display: 'logic', threshold: 0.2 } });
+    actions.setLane(a, { display: 'analog' });
+    expect(lanes()).toBeUndefined();
+    actions.undo();
+    expect(lanes()).toEqual({ [a]: { display: 'logic', threshold: 0.2 } });
+    actions.setLane('nope', { display: 'logic' });
+    expect(Object.keys(lanes()!)).toEqual([a]);
+  });
+
+  it('drops the lane when the signal leaves the figure or the project', () => {
+    const a = actions.addSignal('square');
+    const b = actions.addSignal('square');
+    actions.setLane(a, { display: 'logic' });
+    actions.setLane(b, { display: 'bus' });
+    actions.removeFromFigure(a);
+    expect(Object.keys(lanes()!)).toEqual([b]);
+    actions.deleteSignal(b);
+    expect(lanes()).toBeUndefined();
+  });
+
+  it('copies lanes with the figure, following the new ids of copied signals', () => {
+    const a = actions.addSignal('square');
+    actions.setMode('stacked');
+    actions.setLane(a, { display: 'logic', arrows: 'fall' });
+    const src = st().activeFigureId;
+    actions.duplicateFigure();
+    expect(lanes()).toEqual({ [a]: { display: 'logic', arrows: 'fall' } });
+    actions.setLane(a, { display: 'analog' }); // per figure: the original keeps its lane
+    expect(st().project.figures.find((f) => f.id === src)!.lanes).toEqual({ [a]: { display: 'logic', arrows: 'fall' } });
+    actions.addFigure({ figureId: src, signals: 'copy' });
+    const copy = orderedSignals(st().project)[0]!.id;
+    expect(copy).not.toBe(a);
+    expect(lanes()).toEqual({ [copy]: { display: 'logic', arrows: 'fall' } });
+  });
+});

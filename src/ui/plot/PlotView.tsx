@@ -38,6 +38,7 @@ import { computeSnap, gridPoints, type SnapSettings } from '../../core/snap/snap
 import { formatSI } from '../../core/units/si';
 import type { Annotation } from '../../core/model/project';
 import { annotationAt, resolveAnnotations } from '../../core/plot/annotations';
+import { laneLevels } from '../../core/plot/lanes';
 import type { AnnotateTool } from '../annotate';
 
 export interface CursorInfo {
@@ -199,7 +200,7 @@ export function PlotView(props: PlotViewProps) {
       const factor = e.deltaY > 0 ? WHEEL_STEP : 1 / WHEEL_STEP;
       if (e.shiftKey) {
         const panel = panelAt(l, y);
-        if (panel) p.onYRangeChange(panel.id, zoomRange(panel.yRange, factor, pxToY(panel, y)));
+        if (panel && !panel.lane) p.onYRangeChange(panel.id, zoomRange(panel.yRange, factor, pxToY(panel, y)));
       } else {
         p.onXRangeChange(zoomRange(l.xRange, factor, pxToT(l, clampX(l, x))));
       }
@@ -519,7 +520,7 @@ export function PlotView(props: PlotViewProps) {
       const panel = panelAt(layout, drag.startY);
       const yTop = Math.min(drag.startY, drag.curY);
       const yBot = Math.max(drag.startY, drag.curY);
-      if (panel && yBot - yTop > 4) {
+      if (panel && !panel.lane && yBot - yTop > 4) {
         const lo = pxToY(panel, Math.min(yBot, panel.y + panel.h));
         const hi = pxToY(panel, Math.max(yTop, panel.y));
         if (hi > lo) props.onYRangeChange(panel.id, [lo, hi]);
@@ -585,6 +586,7 @@ export function PlotView(props: PlotViewProps) {
         if (props.onAxisDoubleClick && last && y > last.y + last.h && x >= layout.plotX) return props.onAxisDoubleClick('x');
         if (props.onAxisDoubleClick && x < layout.plotX) {
           const panel = panelAt(layout, y);
+          if (panel?.lane) return; // no vertical axis to set
           if (panel) return props.onAxisDoubleClick(panel.id);
         }
         props.onFit();
@@ -636,10 +638,12 @@ function reportCursor(l: FigureLayout, x: number, y: number, p: PlotViewProps) {
     p.onCursor(null);
     return;
   }
+  const lane = panel.lane && p.traces.find((t) => t.id === panel.traceIds[0]);
   const units = new Set(p.traces.filter((t) => panel.traceIds.includes(t.id)).map((t) => t.unit));
   p.onCursor({
     t: pxToT(l, x),
-    y: pxToY(panel, y),
+    // A lane has no vertical scale: its readout is the signal's value at that time.
+    y: lane ? lane.signal.value(pxToT(l, x)) : pxToY(panel, y),
     panelId: panel.id,
     unit: units.size === 1 ? [...units][0]! : '',
   });
@@ -691,6 +695,15 @@ function hitTest(l: FigureLayout, traces: TraceInput[], x: number, y: number, to
   for (const tr of traces) {
     if (!panel.traceIds.includes(tr.id)) continue;
     const v = tr.signal.value(t);
+    if (panel.lane && tr.lane) {
+      // On its level, on an edge, or anywhere in a cell.
+      const { top, bottom } = panel.lane;
+      if (y < top - tol || y > bottom + tol) return null;
+      const cell = tr.lane.display === 'bus' || Number.isNaN(v);
+      const level = v >= laneLevels(tr.signal, tr.lane).threshold ? top : bottom;
+      const edge = () => tr.signal.features(t - (tol / 2) * pxT, t + (tol / 2) * pxT, 50).features.some((f) => f.kind === 'jump');
+      return cell || Math.abs(level - y) <= tol || edge() ? tr.id : null;
+    }
     const d = Number.isNaN(v) ? Infinity : Math.abs(yToPx(panel, v) - y);
     if (d < bestD) {
       bestD = d;

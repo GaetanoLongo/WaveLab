@@ -2,11 +2,13 @@ import { plainText } from '../../core/plot/mathtext';
 /** Contextual parameter editor for the selected signal. Every change applies immediately. */
 
 import { useState, type ReactNode } from 'react';
-import type { GeneratorSignalDef, LineDash, SignalDef } from '../../core/model/project';
+import { laneLevels } from '../../core/plot/lanes';
+import type { GeneratorSignalDef, LaneStyle, LineDash, SignalDef } from '../../core/model/project';
 import { isPeriodicKind, phaseToTime, timeToPhase, type SignalWindow } from '../../core/model/signal-defs';
 import { formatSI } from '../../core/units/si';
 import { phaseDifferenceDeg } from '../../core/signals/phase';
-import { actions, editor, findSignal, GENERATOR_LABELS, orderedSignals, useEditor, type AlignKind } from '../../state/store';
+import { compiled } from '../../state/compiled';
+import { actions, editor, findSignal, GENERATOR_LABELS, orderedSignals, useActiveFigure, useEditor, type AlignKind } from '../../state/store';
 import { NumberField } from '../fields/NumberField';
 import { DerivedProperties } from './DerivedProperties';
 
@@ -75,6 +77,7 @@ function GeneratorProperties({ sig }: { sig: GeneratorSignalDef }) {
         {sig.generator !== 'dc' && <AlignParams sig={sig} disabled={dis} />}
         {(isPeriodicKind(sig.generator) || sig.generator === 'dc') && <WindowParams sig={sig} upd={upd} disabled={dis} />}
         <StyleParams sig={sig} upd={updAny} disabled={dis} />
+        <LaneParams sig={sig} />
 
         <div className="prop-actions">
           <button onClick={() => actions.invert(sig.id)} title="Mirror the waveform around zero (y → −y)">
@@ -792,6 +795,68 @@ export function StyleParams({ sig, upd, disabled }: { sig: SignalDef; upd: UpdAn
         />
         Show in legend
       </label>
+    </Group>
+  );
+}
+
+/** Timing-lane settings of the signal in the current figure (shown once it is drawn as a lane). */
+export function LaneParams({ sig }: { sig: SignalDef }) {
+  const project = useEditor((s) => s.project);
+  const lane = useActiveFigure().lanes?.[sig.id];
+  if (!lane || lane.display === 'analog') return null;
+  const signal = compiled(sig, project);
+  const set = (patch: Partial<LaneStyle>) => actions.setLane(sig.id, patch);
+  return (
+    <Group title="Timing lane (this figure)">
+      <div className="field">
+        <label>Shown as</label>
+        <select value={lane.display} onChange={(e) => set({ display: e.target.value as LaneStyle['display'] })}>
+          <option value="logic">Logic lane</option>
+          <option value="bus" disabled={!signal.piecewiseConstant}>
+            Bus lane
+          </option>
+          <option value="analog">Analog trace</option>
+        </select>
+      </div>
+      {lane.display === 'bus' ? (
+        <>
+          <div className="field">
+            <label>Cell values</label>
+            <select value={lane.busFormat ?? 'dec'} onChange={(e) => set({ busFormat: e.target.value as LaneStyle['busFormat'] })}>
+              <option value="dec">Decimal</option>
+              <option value="hex">Hexadecimal</option>
+              <option value="bin">Binary</option>
+              <option value="si">With unit</option>
+            </select>
+          </div>
+          {!signal.piecewiseConstant && <p className="warn">Only signals that are constant between steps can be drawn as bus cells, so the ordinary trace is shown.</p>}
+        </>
+      ) : (
+        <>
+          <label className="check" title="Half-way between the signal's lowest and highest value">
+            <input
+              type="checkbox"
+              checked={lane.threshold === undefined}
+              onChange={(e) => {
+                const l = laneLevels(signal, { display: 'logic' });
+                set({ threshold: e.target.checked ? undefined : Number(((l.lo + l.hi) / 2).toPrecision(6)) });
+              }}
+            />
+            Automatic threshold
+          </label>
+          {lane.threshold !== undefined && (
+            <NumberField label="Threshold" title="Values from here up are drawn as 1" unit={sig.unit} value={lane.threshold} onCommit={(v) => set({ threshold: v })} />
+          )}
+          <div className="field">
+            <label>Edge arrows</label>
+            <select value={lane.arrows ?? 'none'} onChange={(e) => set({ arrows: e.target.value === 'none' ? undefined : (e.target.value as 'rise' | 'fall') })}>
+              <option value="none">None</option>
+              <option value="rise">Rising edges</option>
+              <option value="fall">Falling edges</option>
+            </select>
+          </div>
+        </>
+      )}
     </Group>
   );
 }

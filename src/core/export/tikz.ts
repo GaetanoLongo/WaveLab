@@ -7,7 +7,7 @@
  */
 
 import { dimensionLabel, resolveAnnotations } from '../plot/annotations';
-import { computeLayout, timeTicks, type FigureInput } from '../plot/layout';
+import { computeLayout, laneBrackets, laneName, laneScene, timeTicks, type FigureInput } from '../plot/layout';
 import { SYMBOLS, parseMath } from '../plot/mathtext';
 import type { SceneItem } from '../plot/scene';
 import { sampleSignal } from '../plot/sampler';
@@ -133,10 +133,16 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
   const heightCm = Math.max(2, (input.height * PX_TO_CM) / n);
   const anns = resolveAnnotations(input.annotations, layout, (id) => input.panels.flatMap((p) => p.traces).find((t) => t.id === id)?.unit);
 
+  // With timing lanes every panel has its own height, so the sizes are those of the screen layout.
+  const hasLanes = layout.panels.some((p) => p.lane);
+  const cm = (px: number) => `${(px * PX_TO_CM).toFixed(3)}cm`;
+  const gapAbove = (i: number) => (i === 0 ? 0 : layout.panels[i]!.y - layout.panels[i - 1]!.y - layout.panels[i - 1]!.h);
+  const minGap = Math.min(...layout.panels.slice(1).map((_, i) => gapAbove(i + 1)), 14);
+
   const body: string[] = [];
   body.push(
-    `\\begin{groupplot}[group style={group size=1 by ${n}, vertical sep=0.35cm, x descriptions at=edge bottom},`,
-    `  width=${widthCm.toFixed(2)}cm, height=${heightCm.toFixed(2)}cm, scale only axis=false,`,
+    `\\begin{groupplot}[group style={group size=1 by ${n}, vertical sep=${hasLanes ? cm(minGap) : '0.35cm'}, x descriptions at=edge bottom},`,
+    hasLanes ? `  width=${cm(layout.plotW)}, scale only axis,` : `  width=${widthCm.toFixed(2)}cm, height=${heightCm.toFixed(2)}cm, scale only axis=false,`,
     `  xmin=${num(t0 / tf)}, xmax=${num(t1 / tf)}, xlabel={${texLabel(xTitle)}},`,
     `  grid=major, major grid style={line width=0.2pt, draw=gray!35}, tick label style={font=\\small}, label style={font=\\small},`,
     `  scaled ticks=false, legend style={font=\\footnotesize, draw=gray!60}, legend cell align=left]`,
@@ -149,12 +155,26 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
     const unit = units.size === 1 ? [...units][0]! : '';
     const ys = input.axes?.y?.[pl.id];
     const [lo, hi] = pl.yRange;
+    const size = hasLanes ? [`height=${cm(pl.h)}`, ...(gapAbove(idx) - minGap > 0.01 ? [`yshift=-${cm(gapAbove(idx) - minGap)}`] : [])] : [];
+    if (pl.lane) {
+      // The lane's own drawing in axis coordinates: time, and the height of the panel from 0 to 1.
+      const at = (x: number, y: number) => `(axis cs:${num((t0 + ((x - layout.plotX) / layout.plotW) * (t1 - t0)) / tf)},${num((pl.y + pl.h - y) / pl.h)})`;
+      const name = laneName(pin?.title ?? '', pl, layout, th.fontSize);
+      const row = num((pl.y + pl.h - (pl.lane.top + pl.lane.bottom) / 2) / pl.h);
+      body.push(
+        `\\nextgroupplot[${[...size, 'ymin=0', 'ymax=1', 'ytick=\\empty', 'axis line style={draw=none}', 'tick style={draw=none}', `every axis y label/.style={at={(axis description cs:0,${row})}, anchor=east, xshift=-5pt, inner sep=0pt, font=\\small}`, `ylabel={${texLabel(name?.text ?? '')}}`].join(', ')}]`,
+        ...itemsToTikz(laneScene(traces[0]!, pl, layout, th), at, colour),
+        ...(idx === n - 1 ? itemsToTikz([{ type: 'line', x1: pl.x, y1: pl.y + pl.h, x2: pl.x + pl.w, y2: pl.y + pl.h, stroke: th.axisColor, width: 1 }], at, colour) : []),
+      );
+      drawAnnotationsOf(pl, (v) => (v - lo) / (hi - lo));
+      return;
+    }
     const yt = pl.log ? null : niceTicks(lo, hi, 5, unit, 1e12, { step: ys?.tickStep, decimals: ys?.decimals });
     const [yf] = pl.log ? [1] : prefixFactorFor(Math.max(Math.abs(lo), Math.abs(hi)), 1e12);
     const base = pin?.title ?? (traces.length === 1 ? traces[0]!.name : '');
     const unitLabel = yt?.unitLabel ?? unit;
     const yTitle = ys?.title?.trim() ? ys.title : unitLabel ? (base ? `${base} (${unitLabel})` : unitLabel) : base;
-    const opts = [`ymin=${num(lo / yf)}`, `ymax=${num(hi / yf)}`, `ylabel={${texLabel(yTitle)}}`];
+    const opts = [...size, `ymin=${num(lo / yf)}`, `ymax=${num(hi / yf)}`, `ylabel={${texLabel(yTitle)}}`];
     if (pl.log) opts.push('ymode=log');
     const legend = input.showLegend && th.legend !== 'none' && traces.filter((t) => t.showInLegend !== false).length > 1;
     if (legend) opts.push(`legend pos=${th.legend === 'top-left' ? 'north west' : th.legend === 'bottom-left' ? 'south west' : th.legend === 'bottom-right' ? 'south east' : th.legend === 'outside-right' ? 'outer north east' : 'north east'}`);
@@ -180,14 +200,18 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
       });
       if (tr.signal.impulses) body.push(`% ${texLabel(tr.name).replace(/\n/g, ' ')}: ideal impulses (δ) are not exported to TikZ.`);
     }
-    // Annotations of this panel, in axis coordinates.
+    drawAnnotationsOf(pl, (v) => v / yf);
+  });
+
+  /** Annotations of a panel, in axis coordinates (`ay` = data value → axis value). */
+  function drawAnnotationsOf(pl: { id: string }, ay: (v: number) => number) {
     for (const r of anns.filter((x) => x.panel.id === pl.id)) {
       const a = r.a;
       const c = colour(a.color);
       const lw = (base: number) => (base * (a.width ?? 1)).toFixed(2);
       const sz = a.size ?? 1;
       const fontCmd = sz < 0.85 ? '\\footnotesize' : sz <= 1.15 ? '\\small' : sz <= 1.5 ? '\\normalsize' : '\\large';
-      const P = (t: number, v: number) => `(axis cs:${num(t / tf)},${num(v / yf)})`;
+      const P = (t: number, v: number) => `(axis cs:${num(t / tf)},${num(ay(v))})`;
       if (a.kind === 'text') body.push(`\\node[anchor=west, text=${c}, font=${fontCmd}] at ${P(a.t0, a.y0)} {${texLabel(a.text)}};`);
       else if (a.kind === 'arrow') {
         body.push(`\\draw[${c}, -{Stealth[length=5pt]}, line width=${lw(0.6)}pt] ${P(a.t0, a.y0)} -- ${P(a.t1, a.y1)};`);
@@ -198,8 +222,15 @@ export function figureToTikz(input: FigureInput, o: TikzOptions): string {
         body.push(`\\draw[${c}, {Bar[]Stealth[length=4pt]}-{Stealth[length=4pt]Bar[]}, line width=${lw(0.5)}pt] ${P(a.t0, a.y0)} -- node[right, font=\\footnotesize] {${texLabel(dimensionLabel(a, r.unit))}} ${P(a.t0, a.y1)};`);
       }
     }
-  });
+  }
   body.push('\\end{groupplot}');
+  for (const b of laneBrackets(input.panels, layout)) {
+    // Beside the lane names, which end 5 pt left of the axes.
+    const dx = cm(layout.plotX - layout.bracketW);
+    body.push(
+      `\\draw[${colour(th.mutedText)}, line width=0.75pt] ([xshift=-${dx}+3pt]group c1r${b.first + 1}.north west) -- ++(-3pt,0) |- node[pos=0.25, rotate=90, anchor=south, font=\\small, text=${colour(th.text)}] {${texLabel(b.name)}} ([xshift=-${dx}+3pt]group c1r${b.last + 1}.south west);`,
+    );
+  }
   const ft = input.title?.text.trim();
   if (ft) {
     const t = input.title!;

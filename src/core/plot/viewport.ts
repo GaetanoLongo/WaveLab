@@ -65,7 +65,7 @@ export function autoYRange(signals: SignalEval[]): Range {
  * redraw of every panel with an automatic range. An abandoned (over-budget) answer is not kept.
  */
 const fullRangeCache = new WeakMap<SignalEval, Range | null>();
-function fullRange(s: SignalEval): Range | null {
+export function fullRange(s: SignalEval): Range | null {
   const hit = fullRangeCache.get(s);
   if (hit !== undefined) return hit;
   return budgeted(

@@ -1,0 +1,115 @@
+// End-to-end checks of timing lanes: menu, properties, screen, exports, save and reopen.
+// Run `npm run build && npx vite preview` first.
+const { chromium } = require('playwright');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const assert = (c, m) => { if (!c) { console.log('FAIL:', m); process.exitCode = 1; } else console.log('ok  :', m); };
+
+(async () => {
+  const out = process.argv[2] || fs.mkdtempSync(path.join(os.tmpdir(), 'wavelab-'));
+  const url = process.env.WAVELAB_URL || 'http://localhost:4173/WaveLab/';
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ viewport: { width: 1400, height: 950 }, acceptDownloads: true });
+  await ctx.addInitScript(() => { delete window.showSaveFilePicker; delete window.showOpenFilePicker; });
+  const p = await ctx.newPage();
+  p.setDefaultTimeout(8000);
+  const errs = []; p.on('pageerror', (e) => errs.push(e.message));
+  p.on('dialog', (d) => d.accept());
+  for (let i = 0; i < 20; i++) { try { await p.goto(url); break; } catch { await p.waitForTimeout(300); } }
+  await p.evaluate(() => localStorage.clear()); await p.reload();
+
+  const svgText = () => p.locator('.plot-svg text').evaluateAll((els) => els.map((e) => e.textContent));
+  const row = (name) => p.locator('.signal-list .row', { hasText: name }).first();
+  const menu = async (name, item) => { await row(name).click({ button: 'right' }); await p.locator('.context-menu button', { hasText: item }).click(); };
+  const prop = (label) => p.locator('.properties .field', { has: p.locator('label', { hasText: new RegExp(`^${label}$`) }) }).locator('input, select').first();
+  const D = '.protocol-dialog';
+
+  // UART "Hi" next to an analog trace
+  await p.click('.tool:has-text("UART / SPI / I²C")');
+  await p.click(`${D} .seg button:has-text("UART")`);
+  await p.locator(`${D} .field`, { has: p.locator('label', { hasText: /^Data$/ }) }).locator('input').first().fill('Hi');
+  await p.click(`${D} button.primary`);
+  await p.click('.tool:has-text("Sine")');
+  await prop('Frequency').fill('1k'); await prop('Frequency').press('Enter'); // two rising edges in the view
+  await p.click('button:has-text("Stacked")');
+  const frames = () => p.locator('.plot-svg rect[stroke]').count();
+  const before = await frames();
+  await menu('TX', 'Show as logic lane');
+  let t = await svgText();
+  assert((await frames()) === before - 1, 'the lane has no axis frame, the analog panel keeps its own');
+  assert(t.includes('TX') && !t.some((x) => /TX \(/.test(x)), 'lane name in the margin, without unit');
+  assert(t.includes("0x48 'H'") && t.includes("0x69 'i'"), 'decoded bytes stay above the lane');
+
+  // Bus lane only for stepped signals; formatted cells
+  await row('Sine').click({ button: 'right' });
+  assert(await p.locator('.context-menu button', { hasText: 'Show as bus lane' }).isDisabled(), 'bus lane is not offered for a sine');
+  await p.keyboard.press('Escape');
+  await menu('TX', 'Show as bus lane');
+  await prop('Cell values').selectOption('si');
+  t = await svgText();
+  assert(t.includes('3.3 V') && t.includes('0 V'), 'bus cells show the values with their unit');
+  assert((await p.locator('.plot-svg polygon').count()) > 5, 'bus cells drawn as polygons');
+  await prop('Shown as').selectOption('logic');
+
+  // Analog signal as a logic lane, clock arrows, threshold
+  await menu('Sine', 'Show as logic lane');
+  await prop('Edge arrows').selectOption('rise');
+  await p.locator('.properties label.check', { hasText: 'Automatic threshold' }).click();
+  assert(await prop('Threshold').isVisible(), 'a threshold can be set by hand');
+  await p.screenshot({ path: path.join(out, 'timing-lanes.png') });
+
+  // Overlay draws ordinary traces; stacked brings the lanes back
+  await p.click('button:has-text("Overlay")');
+  assert((await p.locator('.plot-svg polygon').count()) === 0 && (await frames()) >= 1, 'overlay mode draws ordinary traces');
+  await p.click('button:has-text("Stacked")');
+
+  // A click on the lane selects its signal; Shift+wheel does not disturb it
+  await row('Sine').click();
+  const lane = await p.locator('.plot-svg path[data-signal]').first().boundingBox();
+  await p.mouse.click(lane.x + 100, lane.y + lane.height - 2); // TX is low here (start bit and first data bits)
+  assert(/TX/.test(await p.locator('.signal-list .row.selected').innerText()), 'clicking a lane selects its signal');
+  const pathOf = () => p.locator('.plot-svg path[data-signal]').first().getAttribute('d');
+  const d0 = await pathOf();
+  await p.keyboard.down('Shift'); await p.mouse.wheel(0, 300); await p.keyboard.up('Shift');
+  await p.waitForTimeout(100);
+  assert((await pathOf()) === d0, 'vertical zoom does not apply to a lane');
+
+  // Exports carry the lanes
+  const exportAs = async (label, name) => {
+    await p.keyboard.press('Control+Shift+s');
+    await p.click(`.export-dialog .fmt button:has-text("${label}")`);
+    const [d] = await Promise.all([p.waitForEvent('download'), p.click('.export-dialog button.primary')]);
+    const f = path.join(out, name); await d.saveAs(f);
+    return fs.readFileSync(f);
+  };
+  const svg = (await exportAs('SVG', 'timing.svg')).toString();
+  assert(/<polygon/.test(svg) && (svg.match(/<rect[^>]*stroke=/g) || []).length === 0 && svg.includes("0x48 'H'"), 'SVG export has the two lanes (arrows, no axis frames)');
+  const pdf = await exportAs('PDF', 'timing.pdf');
+  assert(pdf.slice(0, 5).toString() === '%PDF-' && pdf.length > 5000, 'PDF export');
+  const png = await exportAs('PNG', 'timing.png');
+  assert(png.slice(1, 4).toString() === 'PNG', 'PNG export');
+  const tex = (await exportAs('TikZ', 'timing.tex')).toString();
+  assert((tex.match(/ytick=\\empty/g) || []).length === 2, 'TikZ export draws two lanes without vertical axis');
+
+  // Save, reopen
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.keyboard.press('Control+s')]);
+  const file = path.join(out, 'timing.wlab'); await dl.saveAs(file);
+  const lanes = JSON.parse(fs.readFileSync(file, 'utf8')).project.figures[0].lanes;
+  assert(Object.values(lanes).length === 2 && Object.values(lanes).some((l) => l.arrows === 'rise'), 'lanes are saved');
+  const shown = await p.locator('.plot-svg').innerHTML();
+  await p.click('button[aria-label="New project"]');
+  const [fc] = await Promise.all([p.waitForEvent('filechooser'), p.click('button[aria-label^="Open project"]')]);
+  await fc.setFiles(file);
+  await p.waitForFunction(() => document.querySelectorAll('.signal-list .row').length === 2);
+  const strip = (s) => s.replace(/p[a-zA-Z0-9]+-clip/g, 'clip').replace(/<path[^>]*opacity="0.18"[^>]*>(<\/path>)?/g, '');
+  assert(strip(await p.locator('.plot-svg').innerHTML()) === strip(shown), 'the reopened project looks the same');
+
+  // Back to an ordinary trace
+  await menu('TX', 'Show as analog');
+  t = await svgText();
+  assert(t.some((x) => /TX \(V\)/.test(x)), '“Show as analog” brings the vertical axis back');
+
+  assert(errs.length === 0, `no page errors ${errs.join(' | ')}`);
+  await b.close();
+})();

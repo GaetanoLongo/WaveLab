@@ -144,6 +144,21 @@ dead time or the load, and watch measurements and spectra follow.
 
 ![An I²C read with the decoded fields](images/i2c.png)
 
+### Timing lanes
+
+Draw any signal as a row of a **timing diagram**, next to your analog plots and on the same time axis:
+right-click the signal in a **Stacked** figure and choose **Show as logic lane** or **Show as bus lane**.
+**Show as analog** goes back. The choice belongs to the figure, so another figure can still show the full trace.
+
+- **Logic lanes** show 0, 1 and undefined (hatched). Analog signals work too: set the threshold, or keep the
+  automatic one half-way between the lowest and highest value. Clocks can have arrows on their rising or
+  falling edges.
+- **Bus lanes** show the values of a stepped signal (sampled, quantised, table) in cells: decimal, hexadecimal,
+  binary, or with unit.
+- Lanes in a shared group are stacked under one bracket with the group's name.
+
+The settings are under *Properties → Timing lane*. Lanes appear in every image export and in TikZ.
+
 ## Annotate
 
 The **Annotations** button adds **text labels**, **arrows** and **Δt / ΔV dimension markers**. Markers snap to

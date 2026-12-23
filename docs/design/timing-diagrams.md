@@ -1,6 +1,6 @@
 # Design note: digital timing diagrams in WaveLab
 
-Status: **proposal, nothing implemented; decisions of §10 settled with the product owner**. Written to prepare an implementation session.
+Status: **phases 1 and 2 implemented (see §11 and CONVENTIONS.md, "Timing lanes"); decisions of §10 settled with the product owner**. Written to prepare an implementation session.
 Scope decided with the product owner: timing diagrams (documentation style: datasheets, specs) that can
 share a time axis with WaveLab's analog signals. **Register / bitfield diagrams are out of scope.**
 
@@ -135,7 +135,9 @@ The scene has `rect`, `line`, `path` (stroked polylines, **no fill**) and `text`
 - a **`poly`** item: closed polygon with optional `fill`, `stroke`, `width`, `clipId`. Used for bus cells and X regions.
 - **hatching** for X: compute the hatch segments analytically, clipped to the polygon (bus cells are convex). Emit them as one `path`. Do this rather than an SVG `<pattern>`: PDF export goes through `svg2pdf.js` (verified in `src/ui/export/exporters.ts`). I don't know whether it renders patterns faithfully (low confidence). Analytic lines also export to TikZ unchanged.
 
-Update: `svg.ts` (serializer), `composeScenes` (offsets for `poly`), `core/export/tikz.ts` (TikZ draws primitives: `\fill`/`\draw` polygon).
+Update: `svg.ts` (serializer), `composeScenes` (offsets for `poly`), `core/export/tikz.ts`.
+
+**Correction (phase 1):** the TikZ export does not use the scene; it builds a pgfplots `groupplot` from the figure description. Decided with the product owner: keep that. A lane is a groupplot panel without axis lines, whose scene items (same code as the screen) are written in axis coordinates.
 
 ### 5.2 Layout (`src/core/plot/layout.ts`, verified)
 
@@ -224,7 +226,7 @@ Tokens: `$timescale`, `$scope … $upscope`, `$var <type> <width> <id> <name> $e
 
 ### 8.4 tikz-timing export (optional, last)
 
-The current TikZ export (pgfplots) will draw lanes from the scene primitives (§5.1), so it covers lanes from day one. A native `tikz-timing` export is a nice-to-have for people who edit diagrams in LaTeX.
+The current TikZ export (pgfplots) draws each lane from its scene items in axis coordinates (see the correction in §5.1), so it covers lanes from day one. A native `tikz-timing` export is a nice-to-have for people who edit diagrams in LaTeX.
 
 ## 9. Codebase map (where the work lands)
 
@@ -262,8 +264,8 @@ Each phase ends with `npm run typecheck && npm test` green, and e2e for any UI p
 
 | # | Phase | Done when |
 |---|---|---|
-| 1 | Scene `poly` item and analytic hatching; SVG, composeScenes and TikZ support | Unit tests: hatch segments stay inside a hexagon; SVG contains the polygon; PDF export of a test scene opens. |
-| 2 | **Lane display** of existing signals (logic, bus with formatting, NaN as X, clock arrows), lane layout heights, name in margin | The UART "Hi" frame and a PWM gate set display as lanes next to an analog trace; export PNG/SVG/PDF/TikZ match the screen; `mix_pwm.svg` can be reproduced approximately. |
+| 1 ✓ | Scene `poly` item and analytic hatching; SVG, composeScenes and TikZ support | Unit tests: hatch segments stay inside a hexagon; SVG contains the polygon; PDF export of a test scene opens. |
+| 2 ✓ | **Lane display** of existing signals (logic, bus with formatting, NaN as X, clock arrows), lane layout heights, name in margin | The UART "Hi" frame and a PWM gate set display as lanes next to an analog trace; export PNG/SVG/PDF/TikZ match the screen; `mix_pwm.svg` can be reproduced approximately. |
 | 3 | **Timing signal kind**: model, numeric projection, file read/validate, store actions, properties panel with wave shorthand + segment table, drag transitions | Round-trip save/open; fuzz the shorthand parser; expressions on a timing signal work; CONVENTIONS.md section written. |
 | 4 | **WaveJSON import/export**, cycle grid with tick/tock numbers, gap marks, groups | All five fixtures in `docs/design/timing/wavejson/` import and look like `reference/wavedrom_*.png` (side by side, by eye); export → import is identical for grid-aligned lanes. |
 | 5 | Edge-anchored annotations, `{Δt}` labels, `edge` arcs from WaveJSON | `arcs.json` imports with t<sub>SU</sub>/t<sub>H</sub>/t<sub>PD</sub> attached; moving an edge updates the numbers. |
@@ -276,7 +278,7 @@ Phases 1–2 already deliver the "analog + digital in one figure" story without 
 ## 12. Assumptions and things not verified
 
 - The WaveJSON semantics in §8.2 come from general knowledge. The characters used in the fixtures (`p P 0 1 x z = 3 4 5 6 . | h l`, groups, `node`/`edge`, `head`/`foot`, `phase`, `hscale`) were rendered with WaveDrom 3.11.1 and behaved as described. `u`/`d` and `period` were not exercised.
-- Whether `svg2pdf.js` renders SVG `<pattern>`: unknown, hence analytic hatching.
-- How NaN feature limits behave in edge measurements and snapping: not checked.
+- Whether `svg2pdf.js` renders SVG `<pattern>`: still unknown, no longer needed. ✓ The analytic hatching and polygons were checked in PDF and in compiled TikZ (phase 1).
+- ✓ How NaN feature limits behave (phase 2, unit tests in `lanes.test.ts`): snapping skips edges with an undefined side; edge measurements use only the defined stretches.
 - JEDEC symbol standards: not checked.
 - Effort estimate from the exploratory session: 1–3 weeks for phases 1–5 (rough; based on a partial read of the renderer).

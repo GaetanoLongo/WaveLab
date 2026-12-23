@@ -20,6 +20,7 @@ import {
   type DerivedSignalDef,
   type Figure,
   type GridSettings,
+  type LaneStyle,
   gridColumns,
   type Panel,
   type GeneratorSignalDef,
@@ -200,8 +201,9 @@ export function signalNameError(p: Project, id: string, name: string): string | 
 /**
  * Replace the signals shown in `panels` by independent copies (new ids and names), together with
  * the signals they depend on, and rewrite the expressions of the copies to use the copies.
+ * Returns the new id of each copied signal.
  */
-function copySignalsInto(d: Draft<Project>, panels: Panel[]): void {
+function copySignalsInto(d: Draft<Project>, panels: Panel[]): Map<string, string> {
   const byId = new Map(d.signals.map((x) => [x.id, x as SignalDef]));
   const map = new Map<string, string>();
   const order: SignalDef[] = [];
@@ -230,6 +232,14 @@ function copySignalsInto(d: Draft<Project>, panels: Panel[]): void {
     d.signals.push(copy);
   }
   for (const g of panels) for (const t of g.traces) t.signalId = map.get(t.signalId) ?? t.signalId;
+  return map;
+}
+
+/** Drop a signal's lane setting from a figure it no longer belongs to. */
+function dropLane(fig: Draft<Figure>, signalId: string): void {
+  if (!fig.lanes) return;
+  delete fig.lanes[signalId];
+  if (Object.keys(fig.lanes).length === 0) delete fig.lanes;
 }
 
 /** Bit time of a bit-sequence or PRBS signal, or of the first such input behind an expression. */
@@ -500,6 +510,19 @@ export const actions = {
     });
   },
 
+  /** Draw a signal of the active figure as a timing lane (merges into its lane settings), or as its ordinary trace. */
+  setLane(signalId: string, patch: Partial<LaneStyle>) {
+    commit((d) => {
+      const fig = activeFigure(d);
+      if (!fig.panels.some((g) => g.traces.some((t) => t.signalId === signalId))) return;
+      if (patch.display === 'analog') return dropLane(fig, signalId);
+      const next: LaneStyle = { ...(fig.lanes?.[signalId] ?? { display: 'logic' }), ...patch };
+      for (const k of Object.keys(next) as Array<keyof LaneStyle>) if (next[k] === undefined) delete next[k];
+      (fig.lanes ??= {})[signalId] = next;
+    });
+    if (patch.display && patch.display !== 'analog' && activeFigure(get().project).mode === 'overlay') notify('Lanes are drawn in stacked mode: switch this figure to Stacked to see it.');
+  },
+
   select(id: string | null) {
     set({ selectedId: id, notice: null });
   },
@@ -590,6 +613,7 @@ export const actions = {
         for (const panel of fig.panels) panel.traces = panel.traces.filter((t) => t.signalId !== sig.id);
         // Annotations placed on this signal's panel fall back to the first panel.
         for (const a of fig.annotations ?? []) if (a.on === sig.id) a.on = null;
+        dropLane(fig, sig.id);
       }
     });
     const remaining = ord.filter((s) => s.id !== sig.id);
@@ -794,9 +818,13 @@ export const actions = {
       let n = d.figures.length + 1;
       while (names.has(`Figure ${n}`)) n++;
       let panels: Panel[] = [{ id: newId('g'), traces: [], yAxis: { auto: true, min: -1, max: 1, title: '' } }];
+      let lanes = src?.lanes;
       if (src) {
         panels = structuredClone(src.panels).map((g) => ({ ...g, id: newId('g') }));
-        if (from!.signals === 'copy') copySignalsInto(d, panels);
+        if (from!.signals === 'copy') {
+          const ids = copySignalsInto(d, panels);
+          if (lanes) lanes = Object.fromEntries(Object.entries(lanes).map(([id, l]) => [ids.get(id) ?? id, l]));
+        }
       }
       d.figures.push({
         id,
@@ -807,6 +835,7 @@ export const actions = {
         stylePreset: cur.stylePreset,
         showLegend: true,
         ...(cur.style ? { style: structuredClone(cur.style) } : {}),
+        ...(lanes ? { lanes: structuredClone(lanes) } : {}),
       });
     });
     actions.switchFigure(id);
@@ -1011,6 +1040,7 @@ export const actions = {
   removeFromFigure(signalId: string) {
     commit((d) => {
       for (const g of activeFigure(d).panels) g.traces = g.traces.filter((t) => t.signalId !== signalId);
+      dropLane(activeFigure(d), signalId);
     });
     if (get().selectedId === signalId) set({ selectedId: null });
   },
