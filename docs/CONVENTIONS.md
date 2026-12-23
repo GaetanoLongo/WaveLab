@@ -349,6 +349,8 @@ stays there until the plateau ends (the next fall through 50 %); not reported if
 - An attached arrow end is at half height of its signal, in the panel of that signal; an arrow to a hidden signal is
   not drawn. Dragging moves only what is not attached.
 - `{Δt}` in the text of an arrow or Δt dimension is the time between its ends (4 digits). After `_` or `^` it is an index.
+- The label of a connector stays between the levels of the lanes around it (moved, or up to 15 % smaller), so that its
+  backing does not cut into their traces. Over a lane that the connector crosses it can still cover an edge.
 - TikZ leaves out the label of a Δt dimension that does not fit between its arrowheads, like the screen.
 
 ## CSV import

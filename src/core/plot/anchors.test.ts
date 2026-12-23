@@ -3,7 +3,7 @@ import type { Annotation } from '../model/project';
 import { compiled } from '../../state/compiled';
 import { actions, anchorSource, editor, findSignal } from '../../state/store';
 import { countFrom, edgesIn, edgeTime, findEdge, nearestEdge } from './anchors';
-import { annotationText, connectorPx } from './annotations';
+import { annotationText, connectorPx, labelBetweenLanes } from './annotations';
 
 const st = () => editor.getState();
 const ev = (id: string) => anchorSource(st().project, id)!;
@@ -118,5 +118,23 @@ describe('connectors', () => {
       expect(points.every((v, i) => (i % 2 ? v >= 20 && v <= 80 : v >= 10 && v <= 110)), s).toBe(true);
       expect(labelX >= 10 && labelX <= 110 && labelY === 50, s).toBe(true);
     }
+  });
+
+  it('labels keep clear of the levels of the lanes around them', () => {
+    const lanes = (...levels: Array<[number, number]>) => ({ panels: levels.map(([top, bottom]) => ({ lane: { top, bottom } })) }) as unknown as Parameters<typeof labelBetweenLanes>[0];
+    const l = lanes([10, 28], [40.5, 58.5]);
+    // Between two lanes: a little smaller, letters and backing inside the gap.
+    const a = labelBetweenLanes(l, 't_{PD}', 34.25, 11, 1);
+    expect(a.box).toEqual([29, 39.5]);
+    expect(a.size).toBeGreaterThan(0.85 * 11);
+    expect(a.size).toBeLessThan(11);
+    expect(a.y - 0.38 * a.size).toBeGreaterThanOrEqual(29 - 1e-9);
+    expect(a.y + 0.65 * a.size).toBeLessThanOrEqual(39.5 + 1e-9);
+    // Enough room inside a lane: unchanged there, moved in from its edge.
+    expect(labelBetweenLanes(l, 'td', 19, 11, 1)).toMatchObject({ y: 19, size: 11 });
+    expect(labelBetweenLanes(l, 'td', 12, 11, 1).y).toBeCloseTo(11 + 0.38 * 11, 9);
+    // Too large for the gap, or no lanes: as before.
+    expect(labelBetweenLanes(l, 'td', 34, 30, 1)).toEqual({ y: 34, size: 30 });
+    expect(labelBetweenLanes(lanes(), 'td', 34, 11, 1)).toMatchObject({ y: 34, size: 11 });
   });
 });

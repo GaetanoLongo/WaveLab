@@ -4,7 +4,7 @@
  */
 
 import type { Annotation, Connector } from '../model/project';
-import { plainText } from './mathtext';
+import { parseMath, plainText } from './mathtext';
 import { formatSI } from '../units/si';
 import { tToPx, yToPx, type FigureLayout, type PanelLayout } from './layout';
 import type { SceneItem } from './scene';
@@ -114,10 +114,35 @@ export function connectorItems(r: ResolvedAnnotation, l: FigureLayout, fsBase: n
   if (clipId) for (const it of items) if (it.type === 'path') it.clipId = clipId;
   const text = annotationText(a);
   if (text.trim() && labelX >= l.plotX && labelX <= l.plotX + l.plotW) {
-    // Its own line runs behind the text.
-    haloText(items, bg, { type: 'text', x: labelX, y: labelY, text, size: fs * 0.92, fill: a.color, anchor: 'middle', baseline: 'middle' }, 1);
+    // Its own line runs behind the text, but the backing must not cut into the lanes above and below.
+    const { y, size, box } = labelBetweenLanes(l, text, labelY, fs * 0.92, 0.8 * baseW);
+    haloText(items, bg, { type: 'text', x: labelX, y, text, size, fill: a.color, anchor: 'middle', baseline: 'middle' }, 1, box);
   }
   return items;
+}
+
+/**
+ * Place of a label at `y` between timing lanes: its letters centred there, moved, and made up to 15 % smaller, so that its letters fit between the
+ * nearest levels (1 and 0) of the lanes, whose strokes reach `pad` px. `box` is the top and bottom of its
+ * backing: the letters and 2 px, within that free height. A label too large for it stays as it is, without `box`.
+ */
+export function labelBetweenLanes(l: Pick<FigureLayout, 'panels'>, text: string, y: number, size: number, pad: number): { y: number; size: number; box?: [number, number] } {
+  let lo = -Infinity;
+  let hi = Infinity;
+  for (const p of l.panels) {
+    for (const level of p.lane ? [p.lane.top, p.lane.bottom] : []) {
+      if (level <= y) lo = Math.max(lo, level + pad);
+      else hi = Math.min(hi, level - pad);
+    }
+  }
+  // Extent of the letters around y (in sizes), as svg.ts places them: an index hangs lower or stands higher.
+  const runs = parseMath(text);
+  const up = runs.some((r) => r.shift === 'sup') ? 0.57 : 0.38;
+  const down = runs.some((r) => r.shift === 'sub') ? 0.65 : 0.38;
+  const s = Math.min(size, (hi - lo) / (up + down));
+  if (s < 0.85 * size) return { y, size };
+  const at = Math.min(Math.max(y + ((up - down) / 2) * s, lo + up * s), hi - down * s);
+  return { y: at, size: s, box: [Math.max(lo, at - up * s - 2), Math.min(hi, at + down * s + 2)] };
 }
 
 /** Open arrowhead at (x, y) pointing along (dx, dy). */
@@ -174,14 +199,14 @@ export function fitLabel(text: string, maxPx: number, size: number): string {
   return chars >= 2 && plain === text ? `${text.slice(0, chars)}…` : '';
 }
 
-/** Text with a plot-coloured backing so grid lines and traces do not run through it. */
-function haloText(items: SceneItem[], bg: string | undefined, t: Extract<SceneItem, { type: 'text' }>, opacity = 0.85) {
+/** Text with a plot-coloured backing (`box`: its top and bottom, if not the usual ones) so grid lines and traces do not run through it. */
+function haloText(items: SceneItem[], bg: string | undefined, t: Extract<SceneItem, { type: 'text' }>, opacity = 0.85, box?: [number, number]) {
   if (bg && t.text) {
     const w = textWidthPx(t.text, t.size) + 4;
     const h = t.size * 1.2;
     const x = t.anchor === 'start' ? t.x - 2 : t.anchor === 'end' ? t.x - w + 2 : t.x - w / 2;
     const y = t.baseline === 'top' ? t.y : t.baseline === 'bottom' ? t.y - h : t.y - h / 2;
-    items.push({ type: 'rect', x, y, w, h, fill: bg, opacity });
+    items.push({ type: 'rect', x, y: box ? box[0] : y, w, h: box ? box[1] - box[0] : h, fill: bg, opacity });
   }
   items.push(t);
 }
